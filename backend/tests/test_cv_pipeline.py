@@ -3,6 +3,7 @@ from app.core.detector import SyntheticConveyorGenerator, WasteDetector
 from app.core.tracker import ConveyorTripwireTracker, calculate_iou
 from app.main import app
 from app.schemas.waste_event import MaterialCategory
+from app.services.stream_manager import ConveyorStreamManager
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
@@ -86,6 +87,17 @@ def test_synthetic_conveyor_generator():
         img, dets = gen.step()
     assert img.size == (640, 480)
     assert isinstance(dets, list)
+
+
+def test_shared_stream_frame_pacing_prevents_multi_viewer_speedup():
+    """Multiple concurrent viewers within one frame interval share the same frame."""
+    mgr = ConveyorStreamManager(session_id="pacing-test")
+    first = mgr.get_or_advance_frame(fps=1, quality=65)
+    frame_count_after_first = mgr.generator.frame_count
+    second = mgr.get_or_advance_frame(fps=1, quality=65)
+
+    assert second == first
+    assert mgr.generator.frame_count == frame_count_after_first == 1
 
 
 def test_stream_endpoints():

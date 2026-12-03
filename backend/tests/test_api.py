@@ -1,4 +1,4 @@
-from app.main import app
+from app.main import FRONTEND_DIST_DIR, app
 from app.schemas.waste_event import MaterialCategory
 from fastapi.testclient import TestClient
 
@@ -11,6 +11,7 @@ def test_health_endpoint():
     data = response.json()
     assert data["status"] == "healthy"
     assert "EPA WARM" in data["engine"]
+    assert "frontend_bundle" in data
 
 
 def test_get_warm_factors():
@@ -38,3 +39,17 @@ def test_calculate_item_zero_count_raises_400():
     payload = {"category": MaterialCategory.PET_PLASTIC.value, "count": 0}
     response = client.post("/api/warm/calculate-item", json=payload)
     assert response.status_code == 400
+
+
+def test_unknown_api_route_returns_404():
+    response = client.get("/api/nonexistent-endpoint")
+    assert response.status_code == 404
+
+
+def test_root_serves_frontend_when_dist_exists():
+    response = client.get("/")
+    if (FRONTEND_DIST_DIR / "index.html").is_file():
+        assert response.status_code == 200
+        assert "text/html" in response.headers["content-type"]
+    else:
+        assert response.status_code == 404
