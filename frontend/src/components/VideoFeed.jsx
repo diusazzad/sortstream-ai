@@ -1,14 +1,5 @@
 import React, { useState } from "react";
-import {
-  Camera,
-  RotateCcw,
-  Play,
-  Pause,
-  Video,
-  Eye,
-  Crosshair,
-  AlertCircle,
-} from "lucide-react";
+import { Camera, RotateCcw, Play, Pause, Video, Crosshair } from "lucide-react";
 
 export default function VideoFeed({ onReset }) {
   const [isPlaying, setIsPlaying] = useState(true);
@@ -52,10 +43,13 @@ export default function VideoFeed({ onReset }) {
           <div className="p-1 rounded bg-emerald-500/10 border border-emerald-500/30">
             <Video className="w-4 h-4 text-emerald-400" />
           </div>
-          <span className="font-semibold text-sm text-zinc-100 flex items-center gap-2">
+          <span className="font-semibold text-sm text-zinc-100 flex flex-wrap items-center gap-2">
             CONVEYOR FEED 01
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-400 font-mono-code">
-              15 FPS • MJPEG OPTIMIZED
+              15 FPS • MJPEG
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono-code">
+              CONVEYOR SIMULATOR
             </span>
           </span>
         </div>
@@ -152,7 +146,7 @@ export default function VideoFeed({ onReset }) {
           </span>
         </span>
         <span className="font-mono-code text-emerald-400 font-medium">
-          EPA FACTOR: $\Delta E = M \cdot (EF_L - EF_R)$
+          EPA FORMULA: ΔE = M · (EF_L − EF_R)
         </span>
       </div>
     </div>

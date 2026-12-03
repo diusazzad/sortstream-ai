@@ -1,8 +1,10 @@
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import settings
@@ -14,6 +16,8 @@ from .schemas.waste_event import (
 )
 from .services.stream_manager import ConveyorStreamManager
 from .services.warm_calculator import EPA_WARM_V16_FACTORS, EpawarmAccountingEngine
+
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 app = FastAPI(
     title=settings.app_name,
@@ -46,6 +50,7 @@ def health_check():
         "service": settings.app_name,
         "version": settings.app_version,
         "engine": "EPA WARM v16 & ByteTrack CV",
+        "frontend_bundle": (FRONTEND_DIST_DIR / "index.html").is_file(),
     }
 
 
@@ -123,6 +128,7 @@ def get_video_stream():
     return StreamingResponse(
         stream_manager.generate_mjpeg_stream(fps=15, quality=65),
         media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -130,7 +136,11 @@ def get_video_stream():
 def get_snapshot():
     """Returns a single annotated JPEG snapshot of the conveyor belt."""
     jpeg_bytes = stream_manager.process_next_frame(quality=80)
-    return Response(content=jpeg_bytes, media_type="image/jpeg")
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/stream/telemetry", response_model=ConveyorTelemetry)
@@ -144,3 +154,33 @@ def reset_stream():
     """Resets stream metrics and tracking counters."""
     stream_manager.reset()
     return {"status": "reset", "session_id": stream_manager.session_id}
+
+
+# ==========================================
+# Unified Production Frontend Serving
+# ==========================================
+
+if (FRONTEND_DIST_DIR / "assets").is_dir():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")),
+        name="frontend-assets",
+    )
+
+
+@app.get("/{full_path:path}")
+def serve_frontend_spa(full_path: str):
+    """Serves compiled React dashboard & public SEO files in single-service production mode."""
+    if full_path.startswith("api/") or full_path == "api":
+        raise HTTPException(status_code=404, detail="API route not found")
+
+    if full_path:
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        if candidate.is_file() and FRONTEND_DIST_DIR.resolve() in candidate.parents:
+            return FileResponse(str(candidate))
+
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if index_file.is_file():
+        return FileResponse(str(index_file))
+
+    raise HTTPException(status_code=404, detail="Frontend build not found")
