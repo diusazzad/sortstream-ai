@@ -1,10 +1,15 @@
 import pytest
-from app.core.detector import SyntheticConveyorGenerator, WasteDetector
+from app.core.detector import (
+    MATERIAL_PALETTE,
+    SyntheticConveyorGenerator,
+    WasteDetector,
+)
 from app.core.tracker import ConveyorTripwireTracker, calculate_iou
 from app.main import app
 from app.schemas.waste_event import MaterialCategory
 from app.services.stream_manager import ConveyorStreamManager
 from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
 
 client = TestClient(app)
 
@@ -87,6 +92,32 @@ def test_synthetic_conveyor_generator():
         img, dets = gen.step()
     assert img.size == (640, 480)
     assert isinstance(dets, list)
+
+
+def test_detector_inspect_image_segments_palette_classes():
+    """Verify WasteDetector.inspect_image segments and classifies distinct material blocks."""
+    detector = WasteDetector()
+    img = Image.new("RGB", (640, 480), color=(39, 39, 42))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle(
+        [90, 90, 160, 190], fill=MATERIAL_PALETTE[MaterialCategory.PET_PLASTIC]
+    )
+    draw.rectangle(
+        [260, 120, 360, 210],
+        fill=MATERIAL_PALETTE[MaterialCategory.CORRUGATED_CARDBOARD],
+    )
+    draw.rectangle(
+        [430, 240, 510, 320], fill=MATERIAL_PALETTE[MaterialCategory.E_WASTE]
+    )
+
+    annotated, detections = detector.inspect_image(img)
+    assert annotated.size == (640, 480)
+    assert len(detections) == 3
+    materials = [d["material"] for d in detections]
+    assert MaterialCategory.PET_PLASTIC in materials
+    assert MaterialCategory.CORRUGATED_CARDBOARD in materials
+    assert MaterialCategory.E_WASTE in materials
+    assert any(d["is_hazardous"] for d in detections)
 
 
 def test_shared_stream_frame_pacing_prevents_multi_viewer_speedup():

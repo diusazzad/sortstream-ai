@@ -2,34 +2,43 @@ import React, { useState, useEffect } from "react";
 import {
   X,
   Calculator,
-  Sparkles,
   Leaf,
   Zap,
   Car,
   CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 
 const CATEGORIES = [
-  { value: "pet_bottle", label: "PET Plastic Bottle (Default: 25g)" },
-  { value: "hdpe_jug", label: "HDPE Milk/Detergent Jug (Default: 60g)" },
-  { value: "aluminum_can", label: "Aluminum Beverage Can (Default: 14.5g)" },
-  { value: "glass_bottle", label: "Glass Container/Jar (Default: 200g)" },
-  { value: "cardboard_box", label: "Corrugated Cardboard (Default: 150g)" },
+  { value: "pet_plastic", label: "PET Plastic Bottle #1 (Default: 23.8g)" },
+  {
+    value: "hdpe_plastic",
+    label: "HDPE Milk/Detergent Jug #2 (Default: 35.0g)",
+  },
+  { value: "aluminum_can", label: "Aluminum Beverage Can (Default: 14.2g)" },
+  {
+    value: "corrugated_cardboard",
+    label: "Corrugated Cardboard (Default: 65.0g)",
+  },
+  { value: "e_waste", label: "E-Waste / Lithium Hazard (Default: 80.0g)" },
 ];
 
 export default function WarmCalculatorModal({ isOpen, onClose }) {
-  const [category, setCategory] = useState("pet_bottle");
+  const [category, setCategory] = useState("pet_plastic");
   const [count, setCount] = useState(100);
   const [customMass, setCustomMass] = useState("");
   const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const calculate = async () => {
     setLoading(true);
+    setError(null);
     try {
+      const parsedCount = Math.max(1, parseInt(count, 10) || 1);
       const payload = {
         category,
-        count: parseInt(count, 10) || 1,
+        count: parsedCount,
         mass_grams: customMass ? parseFloat(customMass) : null,
       };
 
@@ -42,9 +51,12 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
       if (res.ok) {
         const data = await res.json();
         setResult(data);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setError(errData.detail || `Request failed (${res.status})`);
       }
     } catch (err) {
-      console.error("Calculation failed:", err);
+      setError("Network error while querying EPA WARM engine.");
     } finally {
       setLoading(false);
     }
@@ -128,6 +140,7 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
             <input
               type="number"
               step="0.1"
+              min="0.1"
               value={customMass}
               onChange={(e) => setCustomMass(e.target.value)}
               className="w-full px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-emerald-500 font-mono-code"
@@ -135,13 +148,22 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
             />
           </div>
 
+          {error && (
+            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+              <span>{String(error)}</span>
+            </div>
+          )}
+
           {/* Results Card */}
           {result && (
             <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-950/50 via-zinc-900/80 to-zinc-900 border border-emerald-500/40 space-y-3">
               <div className="flex items-center justify-between text-xs text-emerald-400 font-mono-code font-semibold">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  DETERMINISTIC RESULT: {count} UNITS
+                  {loading
+                    ? "UPDATING..."
+                    : `DETERMINISTIC RESULT: ${Math.max(1, parseInt(count, 10) || 1)} UNITS`}
                 </span>
                 <span>
                   Total Mass: {(result.mass_grams / 1000).toFixed(3)} kg
@@ -199,7 +221,9 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-zinc-800/80 bg-zinc-950/60 flex items-center justify-between text-xs text-zinc-300">
-          <span>EPA WARM v16 Formula: $\Delta E = M \cdot (EF_L - EF_R)$</span>
+          <span className="font-mono-code">
+            EPA WARM v16 Formula: ΔE = M · (EF_L − EF_R)
+          </span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium transition-colors"

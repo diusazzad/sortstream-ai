@@ -28,3 +28,28 @@ class ConveyorTelemetry(BaseModel):
     breakdown_by_material: Dict[str, MaterialImpactMetrics] = Field(
         default_factory=dict
     )
+
+
+class InspectedItemDetail(BaseModel):
+    item_index: int
+    material: MaterialCategory
+    confidence: float = Field(ge=0.0, le=1.0)
+    bounding_box: List[float] = Field(min_length=4, max_length=4)
+    mass_grams: float
+    avoided_co2e_kg: float
+    energy_saved_kwh: float
+    is_hazardous: bool = False
+
+
+class FrameInspectionResponse(BaseModel):
+    source: str
+    image_width: int
+    image_height: int
+    items_detected: int
+    hazardous_detected: bool
+    hazardous_count: int
+    total_mass_kg: float
+    total_avoided_co2e_kg: float
+    total_energy_saved_kwh: float
+    annotated_image_data_url: str
+    detections: List[InspectedItemDetail] = Field(default_factory=list)

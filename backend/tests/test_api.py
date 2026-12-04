@@ -1,6 +1,10 @@
-from app.main import FRONTEND_DIST_DIR, app
-from app.schemas.waste_event import MaterialCategory
+import csv
+import io
+
+from app.main import FRONTEND_DIST_DIR, app, stream_manager
+from app.schemas.waste_event import MaterialCategory, WasteDetectionEvent
 from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
 
 client = TestClient(app)
 
@@ -35,10 +39,123 @@ def test_calculate_item_endpoint():
     assert data["avoided_co2e_kg"] == expected_co2e
 
 
+def test_calculate_item_supports_all_dashboard_categories():
+    for cat in (
+        MaterialCategory.ALUMINUM_CAN,
+        MaterialCategory.PET_PLASTIC,
+        MaterialCategory.HDPE_PLASTIC,
+        MaterialCategory.CORRUGATED_CARDBOARD,
+        MaterialCategory.E_WASTE,
+    ):
+        response = client.post(
+            "/api/warm/calculate-item", json={"category": cat.value, "count": 2}
+        )
+        assert response.status_code == 200
+        assert response.json()["material"] == cat.value
+
+
 def test_calculate_item_zero_count_raises_400():
     payload = {"category": MaterialCategory.PET_PLASTIC.value, "count": 0}
     response = client.post("/api/warm/calculate-item", json=payload)
     assert response.status_code == 400
+
+
+def test_export_audit_log_csv_and_json():
+    stream_manager.reset()
+    with stream_manager._lock:
+        stream_manager.recorded_events.append(
+            WasteDetectionEvent(
+                track_id=101,
+                material=MaterialCategory.ALUMINUM_CAN,
+                confidence=0.96,
+                bounding_box=[100.0, 220.0, 150.0, 300.0],
+                estimated_mass_grams=14.2,
+                is_sorted=True,
+            )
+        )
+        stream_manager.recorded_events.append(
+            WasteDetectionEvent(
+                track_id=102,
+                material=MaterialCategory.E_WASTE,
+                confidence=0.92,
+                bounding_box=[220.0, 220.0, 290.0, 290.0],
+                estimated_mass_grams=80.0,
+                is_sorted=True,
+            )
+        )
+
+    csv_resp = client.get("/api/stream/export?format=csv")
+    assert csv_resp.status_code == 200
+    assert "text/csv" in csv_resp.headers["content-type"]
+    assert "sortstream-audit-log.csv" in csv_resp.headers["content-disposition"]
+
+    rows = list(csv.DictReader(io.StringIO(csv_resp.text)))
+    assert len(rows) == 2
+    assert rows[0]["track_id"] == "101"
+    assert rows[0]["material"] == "aluminum_can"
+    assert rows[1]["material"] == "e_waste"
+
+    json_resp = client.get("/api/stream/export?format=json")
+    assert json_resp.status_code == 200
+    assert "application/json" in json_resp.headers["content-type"]
+    assert "sortstream-audit-log.json" in json_resp.headers["content-disposition"]
+    payload = json_resp.json()
+    assert payload["event_count"] == 2
+    assert payload["telemetry"]["items_total"] == 2
+    assert payload["telemetry"]["breakdown_by_material"]["e_waste"]["count"] == 1
+
+    bad_resp = client.get("/api/stream/export?format=xml")
+    assert bad_resp.status_code == 422
+
+    stream_manager.reset()
+
+
+def test_inspect_frame_upload_and_error_handling():
+    img = Image.new("RGB", (640, 480), color=(39, 39, 42))
+    draw = ImageDraw.Draw(img)
+    # Aluminum can region (Sky Blue)
+    draw.rectangle([100, 100, 180, 220], fill=(56, 189, 248))
+    # E-waste region (Red)
+    draw.rectangle([340, 140, 440, 250], fill=(248, 113, 113))
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    buf.seek(0)
+
+    resp = client.post(
+        "/api/stream/inspect-frame",
+        files={"file": ("conveyor_sample.jpg", buf, "image/jpeg")},
+        data={"source": "upload"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["source"] == "upload"
+    assert data["items_detected"] == 2
+    assert data["hazardous_detected"] is True
+    assert data["hazardous_count"] == 1
+    assert data["total_avoided_co2e_kg"] > 0
+    assert data["annotated_image_data_url"].startswith("data:image/jpeg;base64,")
+    detected_materials = {d["material"] for d in data["detections"]}
+    assert detected_materials == {"aluminum_can", "e_waste"}
+
+    # Live snapshot mode
+    live_resp = client.post(
+        "/api/stream/inspect-frame",
+        data={"source": "live_snapshot"},
+    )
+    assert live_resp.status_code == 200
+    assert live_resp.json()["source"] == "live_snapshot"
+
+    # Corrupt payload rejected with HTTP 400
+    bad_file_resp = client.post(
+        "/api/stream/inspect-frame",
+        files={"file": ("broken.txt", io.BytesIO(b"not-an-image"), "text/plain")},
+    )
+    assert bad_file_resp.status_code == 400
+
+    # Missing both file and live_snapshot rejected with HTTP 400
+    empty_resp = client.post("/api/stream/inspect-frame", data={"source": "upload"})
+    assert empty_resp.status_code == 400
 
 
 def test_unknown_api_route_returns_404():

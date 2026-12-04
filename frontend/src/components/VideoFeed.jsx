@@ -1,7 +1,15 @@
 import React, { useState } from "react";
-import { Camera, RotateCcw, Play, Pause, Video, Crosshair } from "lucide-react";
+import {
+  Camera,
+  RotateCcw,
+  Play,
+  Pause,
+  Video,
+  Crosshair,
+  ScanSearch,
+} from "lucide-react";
 
-export default function VideoFeed({ onReset }) {
+export default function VideoFeed({ onReset, onOpenInspector }) {
   const [isPlaying, setIsPlaying] = useState(true);
   const [streamKey, setStreamKey] = useState(Date.now());
   const [isResetting, setIsResetting] = useState(false);
@@ -71,6 +79,18 @@ export default function VideoFeed({ onReset }) {
             )}
             <span>{isPlaying ? "PAUSE" : "RESUME"}</span>
           </button>
+
+          {onOpenInspector && (
+            <button
+              onClick={onOpenInspector}
+              aria-label="Inspect frame or upload waste photo"
+              className="p-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-colors flex items-center gap-1.5 px-2.5 text-xs font-medium"
+              title="Inspect live frame or upload custom image"
+            >
+              <ScanSearch className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">INSPECT</span>
+            </button>
+          )}
 
           <button
             onClick={handleSnapshot}
