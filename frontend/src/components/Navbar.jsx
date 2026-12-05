@@ -35,18 +35,22 @@ export default function Navbar({
       <div className="flex items-center space-x-2.5">
         <button
           onClick={onOpenInspector}
-          className="flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 border border-sky-500/30 transition-all shadow-sm"
+          className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 border border-sky-500/30 transition-all shadow-sm"
         >
           <ScanSearch className="w-3.5 h-3.5 text-sky-400" />
-          <span className="hidden md:inline">Frame</span> Inspector
+          <span>
+            <span className="hidden md:inline">Frame </span>Inspector
+          </span>
         </button>
 
         <button
           onClick={onOpenCalculator}
-          className="flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/60 transition-all shadow-sm hover:border-zinc-500"
+          className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/60 transition-all shadow-sm hover:border-zinc-500"
         >
           <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-          <span className="hidden md:inline">Interactive</span> EPA Calculator
+          <span>
+            <span className="hidden md:inline">Interactive </span>EPA Calculator
+          </span>
         </button>
 
         <div className="hidden lg:flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs font-mono-code text-emerald-400">

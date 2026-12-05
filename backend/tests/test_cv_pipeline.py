@@ -120,6 +120,28 @@ def test_detector_inspect_image_segments_palette_classes():
     assert any(d["is_hazardous"] for d in detections)
 
 
+def test_detector_inspect_image_splits_crowded_edge_to_edge_scene():
+    """Verify dense cluttered waste frames split into multiple objects instead of one full-frame box."""
+    detector = WasteDetector()
+    img = Image.new("RGB", (640, 480), color=(225, 225, 225))
+    draw = ImageDraw.Draw(img)
+    # Touching items filling borders and interior
+    draw.rectangle([0, 0, 210, 240], fill=(38, 130, 82))  # Green PET cup
+    draw.rectangle([210, 0, 430, 230], fill=(158, 108, 64))  # Brown cardboard bag
+    draw.rectangle([430, 0, 640, 240], fill=(215, 52, 48))  # Red cup / hazard
+    draw.rectangle([0, 240, 310, 480], fill=(235, 192, 58))  # Yellow HDPE jug
+    draw.rectangle([310, 230, 640, 480], fill=(92, 168, 224))  # Blue/Silver can
+
+    annotated, detections = detector.inspect_image(img)
+    assert annotated.size == (640, 480)
+    assert len(detections) >= 3
+    # Ensure no single bounding box swallows almost the entire frame
+    for det in detections:
+        x1, y1, x2, y2 = det["bbox"]
+        box_area_ratio = ((x2 - x1) * (y2 - y1)) / (640.0 * 480.0)
+        assert box_area_ratio <= 0.35
+
+
 def test_shared_stream_frame_pacing_prevents_multi_viewer_speedup():
     """Multiple concurrent viewers within one frame interval share the same frame."""
     mgr = ConveyorStreamManager(session_id="pacing-test")

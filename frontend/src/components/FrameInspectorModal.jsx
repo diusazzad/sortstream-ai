@@ -88,8 +88,8 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
                 Single-Frame Waste Diagnostic Inspector
               </h3>
               <p className="text-xs text-zinc-300">
-                Upload a waste photo or capture the live conveyor frame for
-                region segmentation & EPA WARM v16 impact analysis
+                Color & edge heuristic region analyzer with deterministic EPA
+                WARM v16 impact estimation
               </p>
             </div>
           </div>
@@ -154,7 +154,8 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
 
           {loading && (
             <div className="p-6 rounded-xl border border-zinc-800 bg-zinc-900/40 text-center text-sm text-zinc-300 font-mono-code">
-              Running PIL + NumPy segmentation & EPA WARM v16 carbon attribution...
+              Running PIL + NumPy edge-barrier segmentation & EPA WARM v16
+              carbon attribution...
             </div>
           )}
 
@@ -173,8 +174,8 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
                   <span>
                     <strong>Hazard Detected:</strong> {report.hazardous_count}{" "}
                     E-Waste / electronics{" "}
-                    {report.hazardous_count === 1 ? "item" : "items"} flagged for
-                    quarantine diversion.
+                    {report.hazardous_count === 1 ? "item" : "items"} flagged
+                    for quarantine diversion.
                   </span>
                 </div>
               )}
@@ -282,8 +283,8 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
         {/* Footer */}
         <div className="px-6 py-3 border-t border-zinc-800/80 bg-zinc-950/60 flex items-center justify-between text-xs text-zinc-400">
           <span className="font-mono-code">
-            Deterministic PIL + NumPy Region Analyzer • Zero External GPU
-            Dependency
+            Color & Edge Heuristic Prototype (Zero-GPU PIL + NumPy) •
+            YOLOv8/ONNX Drop-in Ready
           </span>
           <button
             onClick={onClose}
