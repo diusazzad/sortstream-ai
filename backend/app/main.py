@@ -1,14 +1,22 @@
+import io
+import json
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
 from .config import settings
-from .schemas.metrics import ConveyorTelemetry
+from .core.detector import WasteDetector
+from .schemas.metrics import (
+    ConveyorTelemetry,
+    FrameInspectionResponse,
+    InspectedItemDetail,
+)
 from .schemas.waste_event import (
     ConveyorItemSummary,
     MaterialCategory,
@@ -18,6 +26,7 @@ from .services.stream_manager import ConveyorStreamManager
 from .services.warm_calculator import EPA_WARM_V16_FACTORS, EpawarmAccountingEngine
 
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+MAX_INSPECT_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 app = FastAPI(
     title=settings.app_name,
@@ -147,6 +156,113 @@ def get_snapshot():
 def get_stream_telemetry():
     """Returns real-time aggregated metrics from the active conveyor line."""
     return stream_manager.get_current_telemetry()
+
+
+@app.get("/api/stream/export")
+def export_audit_log(format: Literal["csv", "json"] = "csv"):
+    """Exports tracked conveyor events and EPA WARM v16 carbon totals as CSV or JSON."""
+    if format == "csv":
+        csv_payload = stream_manager.export_audit_csv()
+        return Response(
+            content=csv_payload,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="sortstream-audit-log.csv"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    json_payload = stream_manager.export_audit_json()
+    return Response(
+        content=json.dumps(json_payload, indent=2),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="sortstream-audit-log.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/api/stream/inspect-frame", response_model=FrameInspectionResponse)
+async def inspect_frame(
+    file: Optional[UploadFile] = File(default=None),
+    source: str = Form(default="upload"),
+):
+    """
+    Inspects an uploaded image or the latest live conveyor frame using deterministic
+    PIL + NumPy segmentation and computes EPA WARM v16 carbon & energy impact.
+    """
+    if file is not None:
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+        if len(raw_bytes) > MAX_INSPECT_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Image exceeds 10 MB maximum upload limit.",
+            )
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as opened:
+                img = opened.convert("RGB")
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid or unsupported image file. Please upload PNG, JPEG, or WebP.",
+            ) from exc
+        resolved_source = "upload"
+    elif source == "live_snapshot":
+        img = stream_manager.get_latest_raw_image()
+        resolved_source = "live_snapshot"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide an image file or specify source='live_snapshot'.",
+        )
+
+    annotated_img, raw_detections = stream_manager.detector.inspect_image(img)
+    annotated_url = WasteDetector.encode_jpeg_data_url(annotated_img, quality=85)
+
+    item_details: List[InspectedItemDetail] = []
+    total_mass_g = 0.0
+    total_co2e = 0.0
+    total_energy = 0.0
+    hazardous_count = 0
+
+    for det in raw_detections:
+        summary = warm_engine.calculate_single_item(det["material"])
+        is_hazard = bool(det["is_hazardous"])
+        if is_hazard:
+            hazardous_count += 1
+        total_mass_g += summary.mass_grams
+        total_co2e += summary.avoided_co2e_kg
+        total_energy += summary.energy_saved_kwh
+        item_details.append(
+            InspectedItemDetail(
+                item_index=det["item_index"],
+                material=det["material"],
+                confidence=det["confidence"],
+                bounding_box=det["bbox"],
+                mass_grams=summary.mass_grams,
+                avoided_co2e_kg=summary.avoided_co2e_kg,
+                energy_saved_kwh=summary.energy_saved_kwh,
+                is_hazardous=is_hazard,
+            )
+        )
+
+    disp_w, disp_h = annotated_img.size
+    return FrameInspectionResponse(
+        source=resolved_source,
+        image_width=disp_w,
+        image_height=disp_h,
+        items_detected=len(item_details),
+        hazardous_detected=hazardous_count > 0,
+        hazardous_count=hazardous_count,
+        total_mass_kg=round(total_mass_g / 1000.0, 4),
+        total_avoided_co2e_kg=round(total_co2e, 4),
+        total_energy_saved_kwh=round(total_energy, 4),
+        annotated_image_data_url=annotated_url,
+        detections=item_details,
+    )
 
 
 @app.post("/api/stream/reset")

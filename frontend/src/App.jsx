@@ -1,22 +1,18 @@
 import React, { useState, useEffect } from "react";
 import Navbar from "./components/Navbar";
 import TelemetryCards from "./components/TelemetryCards";
+import ContaminationAlertBanner from "./components/ContaminationAlertBanner";
 import VideoFeed from "./components/VideoFeed";
 import MaterialBreakdown from "./components/MaterialBreakdown";
 import WarmCalculatorModal from "./components/WarmCalculatorModal";
-import {
-  Shield,
-  Sparkles,
-  Terminal,
-  BookOpen,
-  ExternalLink,
-  Activity,
-} from "lucide-react";
+import FrameInspectorModal from "./components/FrameInspectorModal";
+import { Shield, Sparkles, ExternalLink, ScanSearch } from "lucide-react";
 
 export default function App() {
   const [telemetry, setTelemetry] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
+  const [isInspectorOpen, setIsInspectorOpen] = useState(false);
 
   const fetchTelemetry = async () => {
     try {
@@ -53,16 +49,23 @@ export default function App() {
       <Navbar
         isConnected={isConnected}
         onOpenCalculator={() => setIsCalculatorOpen(true)}
+        onOpenInspector={() => setIsInspectorOpen(true)}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Contamination / E-Waste Hazard Alert Banner */}
+        <ContaminationAlertBanner telemetry={telemetry} />
+
         {/* Top Strip: Real-time Telemetry Metrics */}
         <TelemetryCards telemetry={telemetry} />
 
         {/* Center Grid: Live Video Feed (Left) & Material Breakdown (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           <div className="lg:col-span-7 flex flex-col">
-            <VideoFeed onReset={handleReset} />
+            <VideoFeed
+              onReset={handleReset}
+              onOpenInspector={() => setIsInspectorOpen(true)}
+            />
           </div>
           <div className="lg:col-span-5 flex flex-col">
             <MaterialBreakdown telemetry={telemetry} />
@@ -86,7 +89,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 w-full md:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
             <a
               href="https://github.com/diusazzad/sortstream-ai"
               target="_blank"
@@ -96,6 +99,15 @@ export default function App() {
               <span>GitHub Repository</span>
               <ExternalLink className="w-3.5 h-3.5 text-zinc-300" />
             </a>
+
+            <button
+              onClick={() => setIsInspectorOpen(true)}
+              aria-label="Launch Frame Diagnostic Inspector"
+              className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-xs font-bold text-sky-200 border border-sky-500/40 transition-colors"
+            >
+              <ScanSearch className="w-3.5 h-3.5 text-sky-400" />
+              <span>Inspect Frame</span>
+            </button>
 
             <button
               onClick={() => setIsCalculatorOpen(true)}
@@ -115,10 +127,14 @@ export default function App() {
         Engine • Arbiter Hacks V1
       </footer>
 
-      {/* Interactive Modal */}
+      {/* Interactive Modals */}
       <WarmCalculatorModal
         isOpen={isCalculatorOpen}
         onClose={() => setIsCalculatorOpen(false)}
+      />
+      <FrameInspectorModal
+        isOpen={isInspectorOpen}
+        onClose={() => setIsInspectorOpen(false)}
       />
     </div>
   );

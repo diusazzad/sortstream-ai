@@ -3,11 +3,14 @@ Computer Vision Waste Detector and Conveyor Simulation Engine.
 Detects industrial recyclable items and renders real-time HUD annotations.
 """
 
+import base64
 import io
 import math
 import random
+from collections import deque
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 from ..schemas.waste_event import MaterialCategory
@@ -22,6 +25,14 @@ MATERIAL_PALETTE = {
     MaterialCategory.E_WASTE: (248, 113, 113),  # Red
     MaterialCategory.UNKNOWN: (156, 163, 175),  # Gray
 }
+
+CLASSIFIABLE_MATERIALS = [
+    MaterialCategory.ALUMINUM_CAN,
+    MaterialCategory.PET_PLASTIC,
+    MaterialCategory.HDPE_PLASTIC,
+    MaterialCategory.CORRUGATED_CARDBOARD,
+    MaterialCategory.E_WASTE,
+]
 
 
 class SyntheticConveyorGenerator:
@@ -139,7 +150,7 @@ class SyntheticConveyorGenerator:
 
 
 class WasteDetector:
-    """Detection pipeline with overlay rendering for live stream feeds."""
+    """Detection pipeline with overlay rendering for live stream feeds & single-frame inspection."""
 
     def __init__(self, tripwire_y: float = 240.0):
         self.tripwire_y = tripwire_y
@@ -199,8 +210,225 @@ class WasteDetector:
         return hud_img
 
     @staticmethod
+    def _classify_region(
+        mean_rgb: Tuple[float, float, float], std_rgb: Tuple[float, float, float]
+    ) -> Tuple[MaterialCategory, float]:
+        """Classifies a segmented waste region using palette distance + spectral/texture heuristics."""
+        r, g, b = mean_rgb
+
+        # 1. Check Euclidean match against SortStream palette & inner fill shades
+        best_cat = None
+        best_dist = float("inf")
+        for cat in CLASSIFIABLE_MATERIALS:
+            base = MATERIAL_PALETTE[cat]
+            darker = tuple(max(0, c - 40) for c in base)
+            d_base = math.sqrt(
+                (r - base[0]) ** 2 + (g - base[1]) ** 2 + (b - base[2]) ** 2
+            )
+            d_dark = math.sqrt(
+                (r - darker[0]) ** 2 + (g - darker[1]) ** 2 + (b - darker[2]) ** 2
+            )
+            dist = min(d_base, d_dark)
+            if dist < best_dist:
+                best_dist = dist
+                best_cat = cat
+
+        if best_cat is not None and best_dist <= 85.0:
+            confidence = max(0.78, min(0.98, 0.98 - (best_dist / 420.0)))
+            return best_cat, round(confidence, 2)
+
+        # 2. Spectral / natural photo heuristics for real uploaded images
+        c_max = max(r, g, b)
+        c_min = min(r, g, b)
+        sat = (c_max - c_min) / c_max if c_max > 1.0 else 0.0
+        val = c_max / 255.0
+        texture = float(np.mean(std_rgb))
+
+        if r > g + 35.0 and r > b + 35.0 and g < 150.0:
+            return MaterialCategory.E_WASTE, 0.84
+        if sat < 0.22 and val > 0.55:
+            return MaterialCategory.ALUMINUM_CAN, 0.81
+        if sat < 0.28 and val < 0.38 and texture > 24.0:
+            return MaterialCategory.E_WASTE, 0.77
+        if r > g > b and (r - b) > 35.0:
+            if g >= 0.65 * r and r > 145.0:
+                return MaterialCategory.HDPE_PLASTIC, 0.80
+            return MaterialCategory.CORRUGATED_CARDBOARD, 0.82
+        if g >= r and g >= b:
+            return MaterialCategory.PET_PLASTIC, 0.83
+        if b > r:
+            return MaterialCategory.ALUMINUM_CAN, 0.80
+
+        return MaterialCategory.PET_PLASTIC, 0.74
+
+    def inspect_image(self, image: Image.Image) -> Tuple[Image.Image, List[Dict]]:
+        """
+        Runs deterministic PIL + NumPy region segmentation & material classification on a single frame.
+        Returns (annotated_image, detections_list).
+        """
+        rgb_img = image.convert("RGB")
+        orig_w, orig_h = rgb_img.size
+
+        # Cap working display resolution so base64 previews remain responsive
+        max_dim = 960
+        if orig_w > max_dim or orig_h > max_dim:
+            scale = max_dim / max(orig_w, orig_h)
+            disp_w = max(1, int(round(orig_w * scale)))
+            disp_h = max(1, int(round(orig_h * scale)))
+            rgb_img = rgb_img.resize((disp_w, disp_h), Image.Resampling.BILINEAR)
+
+        w, h = rgb_img.size
+
+        # Downsample for fast O(N) connected-component segmentation
+        analysis_w = min(160, max(32, w))
+        analysis_h = max(24, int(round(h * (analysis_w / max(w, 1)))))
+        small_img = rgb_img.resize((analysis_w, analysis_h), Image.Resampling.BILINEAR)
+        arr = np.asarray(small_img, dtype=np.float32)
+
+        # Estimate background color from outer border strip
+        border_pixels = np.concatenate(
+            [
+                arr[0:2, :, :].reshape(-1, 3),
+                arr[-2:, :, :].reshape(-1, 3),
+                arr[:, 0:2, :].reshape(-1, 3),
+                arr[:, -2:, :].reshape(-1, 3),
+            ],
+            axis=0,
+        )
+        bg_rgb = np.median(border_pixels, axis=0)
+
+        diff = np.linalg.norm(arr - bg_rgb, axis=2)
+        channel_spread = np.max(arr, axis=2) - np.min(arr, axis=2)
+        brightness = np.mean(arr, axis=2)
+
+        # Suppress neutral dark belt/slat tones while highlighting chromatic or high-contrast items
+        is_neutral_dark_belt = (channel_spread < 16.0) & (brightness < 85.0)
+        fg_mask = ((diff > 36.0) & (~is_neutral_dark_belt)) | (channel_spread > 28.0)
+
+        # Suppress thin horizontal HUD lines/slats via 2-row vertical continuity check
+        if analysis_h >= 4 and analysis_w >= 4:
+            cleaned = fg_mask.copy()
+            cleaned[1:-1, :] &= fg_mask[:-2, :] | fg_mask[2:, :]
+            cleaned[:, 1:-1] &= fg_mask[:, :-2] | fg_mask[:, 2:]
+            fg_mask = cleaned
+
+        # Connected-component BFS on downsampled mask
+        visited = np.zeros((analysis_h, analysis_w), dtype=bool)
+        raw_regions: List[Tuple[int, int, int, int, int]] = []
+        min_area = max(18, int(analysis_w * analysis_h * 0.008))
+
+        for sy in range(analysis_h):
+            for sx in range(analysis_w):
+                if not fg_mask[sy, sx] or visited[sy, sx]:
+                    continue
+                queue = deque([(sy, sx)])
+                visited[sy, sx] = True
+                min_x, max_x = sx, sx
+                min_y, max_y = sy, sy
+                area = 0
+
+                while queue:
+                    cy, cx = queue.popleft()
+                    area += 1
+                    if cx < min_x:
+                        min_x = cx
+                    if cx > max_x:
+                        max_x = cx
+                    if cy < min_y:
+                        min_y = cy
+                    if cy > max_y:
+                        max_y = cy
+
+                    for ny, nx in (
+                        (cy - 1, cx),
+                        (cy + 1, cx),
+                        (cy, cx - 1),
+                        (cy, cx + 1),
+                    ):
+                        if (
+                            0 <= ny < analysis_h
+                            and 0 <= nx < analysis_w
+                            and fg_mask[ny, nx]
+                            and not visited[ny, nx]
+                        ):
+                            visited[ny, nx] = True
+                            queue.append((ny, nx))
+
+                bw = max_x - min_x + 1
+                bh = max_y - min_y + 1
+                # Reject thin horizontal banners/lines or tiny noise specks
+                if area < min_area or bw < 4 or bh < 4:
+                    continue
+                if bw > 0.85 * analysis_w and bh <= max(5, int(0.07 * analysis_h)):
+                    continue
+                raw_regions.append((area, min_x, min_y, max_x + 1, max_y + 1))
+
+        # Keep top 8 largest non-trivial foreground regions, sorted top-to-bottom
+        raw_regions.sort(key=lambda item: item[0], reverse=True)
+        selected = raw_regions[:8]
+        selected.sort(key=lambda item: (item[2], item[1]))
+
+        scale_x = w / float(analysis_w)
+        scale_y = h / float(analysis_h)
+        full_arr = np.asarray(rgb_img, dtype=np.float32)
+
+        detections: List[Dict] = []
+        annotated = rgb_img.copy()
+        draw = ImageDraw.Draw(annotated)
+
+        for idx, (_, sx1, sy1, sx2, sy2) in enumerate(selected, start=1):
+            x1 = max(0, min(w - 1, int(round(sx1 * scale_x))))
+            y1 = max(0, min(h - 1, int(round(sy1 * scale_y))))
+            x2 = max(x1 + 1, min(w, int(round(sx2 * scale_x))))
+            y2 = max(y1 + 1, min(h, int(round(sy2 * scale_y))))
+
+            patch = full_arr[y1:y2, x1:x2]
+            if patch.size == 0:
+                continue
+
+            # Sample inner core (avoid border shadow bias)
+            ph, pw = patch.shape[:2]
+            iy1, iy2 = int(ph * 0.15), max(int(ph * 0.15) + 1, int(ph * 0.85))
+            ix1, ix2 = int(pw * 0.15), max(int(pw * 0.15) + 1, int(pw * 0.85))
+            core = patch[iy1:iy2, ix1:ix2]
+
+            mean_rgb = tuple(float(v) for v in np.mean(core, axis=(0, 1)))
+            std_rgb = tuple(float(v) for v in np.std(core, axis=(0, 1)))
+            material, confidence = self._classify_region(mean_rgb, std_rgb)
+
+            detections.append(
+                {
+                    "item_index": idx,
+                    "bbox": [float(x1), float(y1), float(x2), float(y2)],
+                    "material": material,
+                    "confidence": confidence,
+                    "is_hazardous": material == MaterialCategory.E_WASTE,
+                }
+            )
+
+            color = MATERIAL_PALETTE.get(material, (200, 200, 200))
+            draw.rectangle([x1, y1, x2, y2], outline=color, width=3)
+            badge = f"#{idx} {material.value.upper()} ({int(confidence * 100)}%)"
+            if material == MaterialCategory.E_WASTE:
+                badge += " [HAZARD]"
+            badge_h = 18
+            badge_w = min(w - x1, max(90, int(len(badge) * 6.8) + 8))
+            top_y = max(0, y1 - badge_h)
+            draw.rectangle([x1, top_y, x1 + badge_w, top_y + badge_h], fill=color)
+            draw.text((x1 + 4, top_y + 3), badge, fill=(10, 10, 10))
+
+        return annotated, detections
+
+    @staticmethod
     def encode_jpeg(image: Image.Image, quality: int = 80) -> bytes:
         """Encodes PIL Image to JPEG bytes."""
         buf = io.BytesIO()
         image.save(buf, format="JPEG", quality=quality)
         return buf.getvalue()
+
+    @staticmethod
+    def encode_jpeg_data_url(image: Image.Image, quality: int = 85) -> str:
+        """Encodes PIL Image into a base64 JPEG data URL for UI previews."""
+        jpeg_bytes = WasteDetector.encode_jpeg(image, quality=quality)
+        encoded = base64.b64encode(jpeg_bytes).decode("ascii")
+        return f"data:image/jpeg;base64,{encoded}"

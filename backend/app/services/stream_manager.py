@@ -4,9 +4,14 @@ Integrates computer vision tracking with the EPA WARM v16 lifecycle engine.
 """
 
 import asyncio
+import csv
+import io
 import threading
 import time
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from PIL import Image
 
 from ..core.detector import SyntheticConveyorGenerator, WasteDetector
 from ..core.tracker import ConveyorTripwireTracker
@@ -29,9 +34,11 @@ class ConveyorStreamManager:
         self.warm_engine = EpawarmAccountingEngine()
 
         self.recorded_events: List[WasteDetectionEvent] = []
+        self.max_audit_events: int = 5000
         self.start_time: float = time.time()
         self.is_running: bool = True
         self._latest_jpeg: Optional[bytes] = None
+        self._latest_raw_image: Optional[Image.Image] = None
         self._last_step_monotonic: float = 0.0
         self._lock = threading.Lock()
 
@@ -42,6 +49,7 @@ class ConveyorStreamManager:
             self.recorded_events.clear()
             self.start_time = time.time()
             self._latest_jpeg = None
+            self._latest_raw_image = None
             self._last_step_monotonic = 0.0
 
     def process_next_frame(self, quality: int = 65) -> bytes:
@@ -51,6 +59,7 @@ class ConveyorStreamManager:
         """
         with self._lock:
             raw_img, detections = self.generator.step()
+            self._latest_raw_image = raw_img.copy()
 
             # Update tracker
             active_tracks, crossing_events = self.tracker.update(detections)
@@ -58,6 +67,10 @@ class ConveyorStreamManager:
             # Register crossing events into EPA WARM accounting
             if crossing_events:
                 self.recorded_events.extend(crossing_events)
+                if len(self.recorded_events) > self.max_audit_events:
+                    self.recorded_events = self.recorded_events[
+                        -self.max_audit_events :
+                    ]
 
             # Compute current avoided GHG for HUD overlay
             elapsed = max(time.time() - self.start_time, 1.0)
@@ -112,6 +125,100 @@ class ConveyorStreamManager:
         if latest is None:
             return self.process_next_frame(quality=75)
         return latest
+
+    def get_latest_raw_image(self) -> Image.Image:
+        """Returns the most recent unannotated conveyor PIL image for diagnostic inspection."""
+        with self._lock:
+            raw = (
+                self._latest_raw_image.copy()
+                if self._latest_raw_image is not None
+                else None
+            )
+        if raw is None:
+            self.process_next_frame(quality=75)
+            with self._lock:
+                raw = (
+                    self._latest_raw_image.copy()
+                    if self._latest_raw_image is not None
+                    else Image.new("RGB", (640, 480), color=(24, 24, 27))
+                )
+        return raw
+
+    def get_audit_rows(self) -> List[Dict[str, Any]]:
+        """Builds per-event EPA WARM audit rows under lock."""
+        with self._lock:
+            events_snapshot = list(self.recorded_events)
+            session_id = self.session_id
+
+        rows: List[Dict[str, Any]] = []
+        for event in events_snapshot:
+            summary = self.warm_engine.calculate_single_item(
+                event.material, mass_grams=event.estimated_mass_grams
+            )
+            rows.append(
+                {
+                    "session_id": session_id,
+                    "track_id": event.track_id,
+                    "timestamp": event.timestamp.isoformat(),
+                    "material": event.material.value,
+                    "confidence": round(event.confidence, 4),
+                    "is_sorted": event.is_sorted,
+                    "mass_grams": summary.mass_grams,
+                    "avoided_co2e_kg": summary.avoided_co2e_kg
+                    if event.is_sorted
+                    else 0.0,
+                    "energy_saved_kwh": summary.energy_saved_kwh
+                    if event.is_sorted
+                    else 0.0,
+                }
+            )
+        return rows
+
+    def export_audit_csv(self) -> str:
+        """Serializes tracked tripwire events and EPA WARM impacts into CSV format."""
+        rows = self.get_audit_rows()
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "session_id",
+                "track_id",
+                "timestamp",
+                "material",
+                "confidence",
+                "is_sorted",
+                "mass_grams",
+                "avoided_co2e_kg",
+                "energy_saved_kwh",
+            ]
+        )
+        for row in rows:
+            writer.writerow(
+                [
+                    row["session_id"],
+                    row["track_id"],
+                    row["timestamp"],
+                    row["material"],
+                    row["confidence"],
+                    row["is_sorted"],
+                    row["mass_grams"],
+                    row["avoided_co2e_kg"],
+                    row["energy_saved_kwh"],
+                ]
+            )
+        return buf.getvalue()
+
+    def export_audit_json(self) -> Dict[str, Any]:
+        """Serializes session telemetry summary and per-item audit log into JSON."""
+        telemetry = self.get_current_telemetry()
+        rows = self.get_audit_rows()
+        return {
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "session_id": self.session_id,
+            "telemetry": telemetry.model_dump(),
+            "event_count": len(rows),
+            "events": rows,
+        }
 
     async def generate_mjpeg_stream(self, fps: int = 15, quality: int = 65):
         """Yields continuous multipart MJPEG stream with shared frame-rate pacing."""
