@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from ..schemas.waste_event import MaterialCategory
-from .tracker import TrackedItem
+from .tracker import TrackedItem, calculate_iou
 
 # Standard Color Mapping per Material Class
 MATERIAL_PALETTE = {
@@ -167,14 +167,14 @@ class WasteDetector:
         draw = ImageDraw.Draw(hud_img)
         w, h = hud_img.size
 
-        # 1. Draw glowing Tripwire Boundary Line
+        # 1. Draw glowing Tripwire Boundary Line (ASCII glyphs for universal Linux font rendering)
         trip_y = int(self.tripwire_y)
         draw.line(
             [(0, trip_y), (w, trip_y)], fill=(16, 185, 129), width=3
         )  # Glowing Green
         draw.text(
             (20, trip_y - 18),
-            "▲ SORTSTREAM VIRTUAL TRIPWIRE (EPA WARM COUNTING ZONE)",
+            ">> SORTSTREAM VIRTUAL TRIPWIRE (EPA WARM COUNTING ZONE)",
             fill=(52, 211, 153),
         )
 
@@ -204,8 +204,8 @@ class WasteDetector:
         # 3. Industrial Telemetry Overlay at top
         banner_h = 32
         draw.rectangle([0, 0, w, banner_h], fill=(10, 10, 12))
-        info_text = f"CONVEYOR 01 • ACTIVE ITEMS: {len(active_tracks)} • TOTAL COUNTED: {items_total} • AVOIDED GHG: {total_co2e:.4f} kg CO2e"
-        draw.text((15, 8), info_text, fill=(228, 228, 231))
+        info_text = f"CONVEYOR 01 | ACTIVE: {len(active_tracks)} | COUNTED: {items_total} | AVOIDED GHG: {total_co2e:.4f} kg CO2e"
+        draw.text((15, 10), info_text, fill=(228, 228, 231))
 
         return hud_img
 
@@ -261,9 +261,125 @@ class WasteDetector:
 
         return MaterialCategory.PET_PLASTIC, 0.74
 
+    @staticmethod
+    def _segment_dense_scene(arr: np.ndarray) -> List[Tuple[int, int, int, int, int]]:
+        """
+        Splits crowded/cluttered multi-object photos using edge-gradient barriers
+        and spectral quantization buckets so touching items do not fuse into one box.
+        """
+        h, w = arr.shape[:2]
+        total_area = float(h * w)
+
+        # 1. Edge magnitude barriers (RGB gradient across neighbors)
+        edge_mag = np.zeros((h, w), dtype=np.float32)
+        gx = np.linalg.norm(arr[:, 1:, :] - arr[:, :-1, :], axis=2)
+        gy = np.linalg.norm(arr[1:, :, :] - arr[:-1, :, :], axis=2)
+        edge_mag[:, 1:] = np.maximum(edge_mag[:, 1:], gx)
+        edge_mag[1:, :] = np.maximum(edge_mag[1:, :], gy)
+        edge_thresh = max(24.0, float(np.percentile(edge_mag, 72)))
+        passable = edge_mag < edge_thresh
+
+        # 2. Coarse spectral material buckets so adjacent hues stay separated
+        r = arr[:, :, 0]
+        g = arr[:, :, 1]
+        b = arr[:, :, 2]
+        c_max = np.max(arr, axis=2)
+        c_min = np.min(arr, axis=2)
+        sat = np.where(c_max > 1.0, (c_max - c_min) / np.maximum(c_max, 1.0), 0.0)
+        val = c_max / 255.0
+
+        # Bucket IDs:
+        # 1 = Red / Dark Hazard, 2 = Cardboard Brown, 3 = Amber HDPE,
+        # 4 = Green PET, 5 = Blue/Metallic/Bright White, 0 = Dark Shadow/Background
+        buckets = np.zeros((h, w), dtype=np.int32)
+        buckets[(sat < 0.24) & (val >= 0.45)] = 5
+        buckets[(b > r + 8.0) & (b >= g - 5.0)] = 5
+        buckets[(g >= r) & (g >= b) & (val >= 0.20)] = 4
+        buckets[(r > 145.0) & (g >= 0.62 * r) & (r > b + 35.0)] = 3
+        buckets[(r > g + 8.0) & (g > b) & (r - b > 30.0) & (buckets == 0)] = 2
+        buckets[(r > g + 35.0) & (r > b + 35.0) & (g < 150.0)] = 1
+
+        visited = np.zeros((h, w), dtype=bool)
+        min_area = max(14, int(total_area * 0.008))
+        max_box_area = total_area * 0.32
+        candidates: List[Tuple[int, int, int, int, int]] = []
+
+        for sy in range(h):
+            for sx in range(w):
+                bucket = int(buckets[sy, sx])
+                if bucket == 0 or not passable[sy, sx] or visited[sy, sx]:
+                    continue
+                queue = deque([(sy, sx)])
+                visited[sy, sx] = True
+                min_x, max_x = sx, sx
+                min_y, max_y = sy, sy
+                area = 0
+
+                while queue:
+                    cy, cx = queue.popleft()
+                    area += 1
+                    if cx < min_x:
+                        min_x = cx
+                    if cx > max_x:
+                        max_x = cx
+                    if cy < min_y:
+                        min_y = cy
+                    if cy > max_y:
+                        max_y = cy
+
+                    for ny, nx in (
+                        (cy - 1, cx),
+                        (cy + 1, cx),
+                        (cy, cx - 1),
+                        (cy, cx + 1),
+                    ):
+                        if (
+                            0 <= ny < h
+                            and 0 <= nx < w
+                            and not visited[ny, nx]
+                            and passable[ny, nx]
+                            and buckets[ny, nx] == bucket
+                        ):
+                            visited[ny, nx] = True
+                            queue.append((ny, nx))
+
+                bw = max_x - min_x + 1
+                bh = max_y - min_y + 1
+                box_area = bw * bh
+                aspect = max(bw / max(bh, 1), bh / max(bw, 1))
+                if (
+                    area >= min_area
+                    and bw >= 5
+                    and bh >= 5
+                    and box_area <= max_box_area
+                    and aspect <= 5.5
+                ):
+                    candidates.append((area, min_x, min_y, max_x + 1, max_y + 1))
+
+        # Non-maximum suppression by IoU so overlapping fragments merge cleanly
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        kept: List[Tuple[int, int, int, int, int]] = []
+        for cand in candidates:
+            cand_box = [float(cand[1]), float(cand[2]), float(cand[3]), float(cand[4])]
+            if any(
+                calculate_iou(
+                    cand_box,
+                    [float(k[1]), float(k[2]), float(k[3]), float(k[4])],
+                )
+                > 0.45
+                for k in kept
+            ):
+                continue
+            kept.append(cand)
+            if len(kept) >= 8:
+                break
+
+        return kept
+
     def inspect_image(self, image: Image.Image) -> Tuple[Image.Image, List[Dict]]:
         """
         Runs deterministic PIL + NumPy region segmentation & material classification on a single frame.
+        Automatically switches to edge-barrier + spectral clustering on crowded real-world photos.
         Returns (annotated_image, detections_list).
         """
         rgb_img = image.convert("RGB")
@@ -279,13 +395,13 @@ class WasteDetector:
 
         w, h = rgb_img.size
 
-        # Downsample for fast O(N) connected-component segmentation
+        # Downsample for fast O(N) segmentation
         analysis_w = min(160, max(32, w))
         analysis_h = max(24, int(round(h * (analysis_w / max(w, 1)))))
         small_img = rgb_img.resize((analysis_w, analysis_h), Image.Resampling.BILINEAR)
         arr = np.asarray(small_img, dtype=np.float32)
 
-        # Estimate background color from outer border strip
+        # Estimate background color & uniformity from outer border strip
         border_pixels = np.concatenate(
             [
                 arr[0:2, :, :].reshape(-1, 3),
@@ -296,6 +412,7 @@ class WasteDetector:
             axis=0,
         )
         bg_rgb = np.median(border_pixels, axis=0)
+        border_std = float(np.mean(np.std(border_pixels, axis=0)))
 
         diff = np.linalg.norm(arr - bg_rgb, axis=2)
         channel_spread = np.max(arr, axis=2) - np.min(arr, axis=2)
@@ -305,17 +422,18 @@ class WasteDetector:
         is_neutral_dark_belt = (channel_spread < 16.0) & (brightness < 85.0)
         fg_mask = ((diff > 36.0) & (~is_neutral_dark_belt)) | (channel_spread > 28.0)
 
-        # Suppress thin horizontal HUD lines/slats via 2-row vertical continuity check
+        # Suppress thin horizontal HUD lines/slats via 2-row continuity check
         if analysis_h >= 4 and analysis_w >= 4:
             cleaned = fg_mask.copy()
             cleaned[1:-1, :] &= fg_mask[:-2, :] | fg_mask[2:, :]
             cleaned[:, 1:-1] &= fg_mask[:, :-2] | fg_mask[:, 2:]
             fg_mask = cleaned
 
-        # Connected-component BFS on downsampled mask
+        # Pass 1: Connected-component BFS for clean/conveyor scenes
         visited = np.zeros((analysis_h, analysis_w), dtype=bool)
         raw_regions: List[Tuple[int, int, int, int, int]] = []
-        min_area = max(18, int(analysis_w * analysis_h * 0.008))
+        total_grid_area = float(analysis_w * analysis_h)
+        min_area = max(18, int(total_grid_area * 0.008))
 
         for sy in range(analysis_h):
             for sx in range(analysis_w):
@@ -356,14 +474,23 @@ class WasteDetector:
 
                 bw = max_x - min_x + 1
                 bh = max_y - min_y + 1
-                # Reject thin horizontal banners/lines or tiny noise specks
                 if area < min_area or bw < 4 or bh < 4:
                     continue
                 if bw > 0.85 * analysis_w and bh <= max(5, int(0.07 * analysis_h)):
                     continue
                 raw_regions.append((area, min_x, min_y, max_x + 1, max_y + 1))
 
-        # Keep top 8 largest non-trivial foreground regions, sorted top-to-bottom
+        # Check if Pass 1 merged objects across a cluttered real-world scene
+        has_mega_blob = any(
+            ((r[3] - r[1]) * (r[4] - r[2])) > 0.42 * total_grid_area
+            for r in raw_regions
+        )
+        if border_std > 40.0 or has_mega_blob:
+            dense_regions = self._segment_dense_scene(arr)
+            if dense_regions:
+                raw_regions = dense_regions
+
+        # Keep top 8 largest foreground regions, sorted top-to-bottom
         raw_regions.sort(key=lambda item: item[0], reverse=True)
         selected = raw_regions[:8]
         selected.sort(key=lambda item: (item[2], item[1]))

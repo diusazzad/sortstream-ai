@@ -1,55 +1,56 @@
 <div align="center">
 
 # 🌿 SortStream AI
-### Industrial Conveyor Waste Sorting & Real-Time EPA WARM v16 Carbon Accounting System
+
+### Real-Time Conveyor Waste Tracking & EPA WARM v16 Carbon Accounting Platform
 
 **Arbiter Hacks V1 — Devpost Hackathon Project**  
-*Track: Theme Track — "Rethinking Waste"*
+_Track: Theme Track — "Rethinking Waste"_  
+**Live Demo:** [https://sortstream-ai.onrender.com/](https://sortstream-ai.onrender.com/)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg)](https://fastapi.tiangolo.com/)
-[![React](https://img.shields.io/badge/React-18%2F19-61DAFB.svg)](https://react.dev/)
-[![YOLOv8](https://img.shields.io/badge/YOLO-v8%20%2F%20v11-FF6F00.svg)](https://ultralytics.com/)
-[![ByteTrack](https://img.shields.io/badge/Object_Tracking-ByteTrack-indigo.svg)](https://github.com/ifzhang/ByteTrack)
+[![React](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
+[![Tracking: IoU + Centroid](https://img.shields.io/badge/Tracking-ByteTrack--Style_Tripwire-indigo.svg)](backend/app/core/tracker.py)
 
 </div>
 
 ---
 
-## 📌 Executive Summary & Problem Statement
+## 📌 Problem Statement & Case Study
 
-In standard consumer recycling apps, users snap clean photos of single objects against plain backgrounds. **In real-world Material Recovery Facilities (MRFs), the reality is chaotic:**
-- Recyclables move along conveyor belts at speeds of **1.5 to 2.5 meters/second**.
-- Objects are dirty, crushed, fragmented, and heavily overlapping.
-- Municipal sorting lines suffer from high contamination rates, costing millions in landfill fines and incinerator penalties.
+In consumer recycling apps, users take a photo of one item on a clean table. **Inside real Material Recovery Facilities (MRFs) and municipal sorting lines, that fails immediately:**
 
-**SortStream AI** is an end-to-end industrial computer vision and lifecycle carbon accounting platform. It performs real-time continuous multi-class object detection and tracking on industrial conveyor belts, automatically calculates purity and flow rates, and mathematically quantifies diverted greenhouse gas emissions using the **U.S. EPA WARM v16 (Waste Reduction Model)** standard.
+1. **Double-Counting Errors:** A camera capturing 15–30 FPS sees the same bottle across 15+ consecutive frames; naive frame classifiers count it repeatedly and corrupt carbon/tonnage audits.
+2. **Hazardous E-Waste Ignition Risk:** Lithium batteries and small electronics entering balers/compactors cause thermal runaway fires—operators need instant visual and audible interception alerts.
+3. **Lack of Auditable Carbon Metrics:** Raw item counts don't satisfy ESG or municipal reporting—facilities need verified $\text{CO}_2\text{e}$, embodied energy ($\text{kWh}$ / BTU), landfill volume ($\text{m}^3$), and exportable CSV/JSON audit logs.
+
+**SortStream AI** combines persistent multi-object tripwire tracking with a deterministic **U.S. EPA WARM v16 (Waste Reduction Model)** lifecycle accounting engine, packaged as a zero-GPU cloud-deployable operations console.
 
 ---
 
-## 🚀 Key Features
+## 🚀 Implemented Features
 
-1. **High-Speed Industrial Computer Vision:**
-   - Multi-class real-time detection for recyclables: **PET (#1)**, **HDPE (#2)**, **Aluminum Cans**, **Corrugated Cardboard**, and **Hazardous/E-Waste**.
-   - Built on optimized YOLO architectures for sub-30ms inference.
+1. **Zero Double-Counting Tripwire Tracker (`ConveyorTripwireTracker`):**
+   - Two-stage **IoU + Centroid Distance** multi-object association ([`backend/app/core/tracker.py`](backend/app/core/tracker.py)) with persistent `track_id`s.
+   - Virtual tripwire counting boundary (`Y=240px`) ensures each item triggers exactly **one** `WasteDetectionEvent` upon crossing.
+   - Thread-safe shared frame pacing (`get_or_advance_frame`) ensures concurrent browser viewers observe the same 15 FPS conveyor state without accelerating belt speed.
 
-2. **ByteTrack Multi-Object Association (Zero Double-Counting):**
-   - Implements ByteTrack Kalman-filter multi-object tracking with unique ID persistence.
-   - Virtual tripwire / ROI counting boundary to ensure every waste item is counted exactly once as it traverses the sorting zone.
+2. **EPA WARM v16 Lifecycle Carbon & Energy Engine:**
+   - Computes real-time avoided emissions using EPA WARM v16 lifecycle differentials:
+     - `ΔE_net = Σ M_m × (EF_landfill,m − EF_recycle,m)`
+   - Tracks `kg CO₂e`, Metric Tons `CO₂e`, `kWh`, `Million BTUs`, sorting purity `%`, and landfill volume diverted (`m³`), plus an **Interactive EPA WARM Calculator** modal with custom mass overrides.
 
-3. **EPA WARM v16 Dynamic Carbon & Energy Accounting:**
-   - Evaluates true avoided emissions using official EPA lifecycle greenhouse gas emission factors:
-     $$\Delta E_{\text{net}} = \sum_{m} M_m \times \left( EF_{\text{landfill}, m} - EF_{\text{recycle}, m} \right)$$
-   - Real-time live counter for avoided $\text{kg CO}_2\text{e}$, saved energy (BTUs / kWh equivalent), and landfill volume diverted.
+3. **Contamination & E-Waste Hazard Alerting:**
+   - Automatically triggers a high-visibility safety alert banner when `e_waste` crosses the belt or `sorting_purity_percent < 95%`, with an opt-in Web Audio warning chime toggle.
 
-4. **Industrial Control Room Dashboard:**
-   - Dark-mode responsive operations console (React + Tailwind CSS).
-   - Live stream HUD with bounding boxes, confidence badges, velocity indicators, and tracking vectors.
-   - Live telemetry: Items/minute, sorting purity percentage, contamination alarms, and exportable audit logs.
+4. **Interactive Single-Frame Diagnostic Inspector (`POST /api/stream/inspect-frame`):**
+   - Allows operators and judges to upload custom PNG/JPEG/WebP images or capture the active conveyor frame.
+   - Uses lightweight **PIL + NumPy** region segmentation (with automatic edge-barrier & spectral splitting on dense scenes) to draw bounding boxes and calculate per-item EPA WARM carbon & energy impacts.
 
-5. **Multi-Source Ingestion:**
-   - Supports live RTSP/Webcam stream, local industrial conveyor MP4 simulation loop, and single-frame diagnostic inspection.
+5. **1-Click ESG Audit Log Export (`GET /api/stream/export`):**
+   - Exports timestamped per-item crossings and EPA WARM calculations as downloadable **CSV** (`sortstream-audit-log.csv`) or full session telemetry **JSON** (`sortstream-audit-log.json`).
 
 ---
 
@@ -57,133 +58,122 @@ In standard consumer recycling apps, users snap clean photos of single objects a
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│               CONVEYOR STREAM / VIDEO INPUT                 │
-│         (Industrial Camera / RTSP / Video Simulation)       │
+│        CONVEYOR SIMULATOR / UPLOADED FRAME INPUT            │
+│  (15 FPS Synthetic Belt Stream + Custom Image Inspector)    │
 └──────────────────────────────┬──────────────────────────────┘
-                               │ Frames (OpenCV / Async Stream)
+                               │ Frames (PIL + NumPy)
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│                 SORTSTREAM VISION PIPELINE                  │
-│  - Ultralytics YOLOv8/v11 Object Detection                  │
-│  - ByteTrack Kalman Filter Association & Unique ID Tracking │
-│  - Virtual Tripwire Boundary Crossing Detection             │
+│             VISION & TRIPWIRE TRACKING PIPELINE             │
+│  - Region & Color/Edge Heuristic Segmentation (detector.py) │
+│  - ByteTrack-Style IoU + Centroid Association (tracker.py)  │
+│  - Virtual Tripwire Boundary Crossing (Zero Double-Count)   │
 └──────────────────────────────┬──────────────────────────────┘
-                               │ Tracked Waste Event Stream
+                               │ WasteDetectionEvent Stream
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│              FASTAPI CORE & EPA WARM v16 ENGINE             │
-│  - Material Mass Estimator & Class Lookup                   │
-│  - EPA WARM v16 Formula: Net GHG & Energy Offset Calculation│
-│  - WebSockets / REST Telemetry Aggregator                   │
+│            FASTAPI CORE & EPA WARM v16 ENGINE               │
+│  - Deterministic CO2e / kWh / m3 Accounting                 │
+│  - Thread-Safe MJPEG Stream Manager & CSV/JSON Audit Export │
+│  - Single-Service Static React SPA Serving                  │
 └──────────────────────────────┬──────────────────────────────┘
-                               │ Real-Time Metrics & Video Feed
+                               │ REST Telemetry + MJPEG Feed
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│           INDUSTRIAL REACT TELEMETRY DASHBOARD              │
-│  - Live HUD Video Canvas with Bounding Boxes & Tracking IDs │
-│  - Real-Time kg CO2e Avoided & Energy Savings Gauge         │
-│  - Stream Throughput, Purity Ratio, & Contamination Alerts  │
+│         INDUSTRIAL REACT OPERATIONS DASHBOARD               │
+│  - Live 640x480 HUD Feed & Material Stream Breakdown        │
+│  - E-Waste Hazard Alert Banner + Opt-in Audio Chime         │
+│  - Single-Frame Inspector & Interactive EPA WARM Calculator │
 └─────────────────────────────────────────────────────────────┘
 ```
 
+> **Production MRF Upgrade Path:** The web deployment intentionally runs zero-GPU `PIL + NumPy` simulation & heuristic inspection so it deploys cleanly on free CPU instances (such as Render). Because `ConveyorTripwireTracker` and `EpawarmAccountingEngine` are decoupled from the input source, plugging in an RTSP industrial camera feed (`cv2.VideoCapture`) and trained YOLOv8/ONNX waste weights requires changing only the upstream frame/detection provider.
+
 ---
 
-## 📐 EPA WARM v16 Mathematical Framework
+## 📐 EPA WARM v16 Material Factors
 
-SortStream AI rejects speculative carbon estimates. All emission reductions are grounded in U.S. Environmental Protection Agency (EPA) Waste Reduction Model (WARM v16) lifecycle factor differentials:
-
-| Material Class | Avg Unit Mass (g) | Landfill Factor ($EF_L$) | Recycling Factor ($EF_R$) | Net Avoided GHG ($MTCO_2E$ / ton) |
-| :--- | :---: | :---: | :---: | :---: |
-| **Aluminum Cans** | 14.2 g | 0.02 | -9.13 | **9.15** |
-| **PET Plastic (#1)** | 23.8 g | 0.04 | -1.16 | **1.20** |
-| **HDPE Plastic (#2)** | 35.0 g | 0.04 | -0.92 | **0.96** |
-| **Corrugated Cardboard** | 65.0 g | 0.23 | -3.11 | **3.34** |
-| **E-Waste / Circuit** | 80.0 g | 0.05 | -1.85 | **1.90** |
-
-*Formulas are executed per tracked boundary crossing and summed in real-time.*
+| Material Class                                    | Default Unit Mass | Landfill Factor (`EF_L`) | Recycling Factor (`EF_R`) | Net Avoided GHG (`kg CO₂e / kg`) | Energy Saved (`kWh / kg`) |
+| :------------------------------------------------ | :---------------: | :----------------------: | :-----------------------: | :------------------------------: | :-----------------------: |
+| **Aluminum Cans** (`aluminum_can`)                |      14.2 g       |           0.02           |           -9.13           |             **9.15**             |           14.0            |
+| **PET Plastic #1** (`pet_plastic`)                |      23.8 g       |           0.04           |           -1.16           |             **1.20**             |            6.1            |
+| **HDPE Plastic #2** (`hdpe_plastic`)              |      35.0 g       |           0.04           |           -0.92           |             **0.96**             |            5.4            |
+| **Corrugated Cardboard** (`corrugated_cardboard`) |      65.0 g       |           0.23           |           -3.11           |             **3.34**             |            3.9            |
+| **E-Waste / Electronics** (`e_waste`)             |      80.0 g       |           0.05           |           -1.85           |             **1.90**             |            7.2            |
 
 ---
 
 ## 📂 Project Structure
 
 ```
-P:\Hackathon\devpost.com\arbiter-hacks-v1\
-├── .gitignore
-├── README.md
-├── COMPETITION_ANALYSIS_AND_IDEAS.md
-├── backend/                        # FastAPI & Computer Vision Engine
+sortstream-ai/
+├── .github/workflows/ci.yml              # Pytest + Vite build CI pipeline
+├── render.yaml                           # Single-service Render deploy blueprint
+├── demo_assets/                          # Sample frame & verification guide
+├── backend/
 │   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py                 # FastAPI application entrypoint
-│   │   ├── config.py               # Application configuration
+│   │   ├── main.py                       # FastAPI routes, export, inspect & SPA serving
+│   │   ├── config.py                     # App settings
 │   │   ├── core/
-│   │   │   ├── detector.py         # YOLO detection wrapper
-│   │   │   ├── tracker.py          # ByteTrack multi-object tracker
-│   │   │   └── pipeline.py         # Frame processing pipeline
-│   │   ├── services/
-│   │   │   ├── warm_calculator.py  # EPA WARM v16 emissions engine
-│   │   │   └── stream_manager.py   # Video stream orchestrator
-│   │   └── schemas/
-│   │       ├── metrics.py          # Real-time metrics models
-│   │       └── waste_event.py      # Tracked item schemas
+│   │   │   ├── detector.py               # Conveyor generator, HUD & frame inspector
+│   │   │   └── tracker.py                # IoU + Centroid tripwire tracker
+│   │   ├── schemas/
+│   │   │   ├── metrics.py                # Telemetry & frame inspection schemas
+│   │   │   └── waste_event.py            # MaterialCategory & WasteDetectionEvent
+│   │   └── services/
+│   │       ├── stream_manager.py         # Thread-safe MJPEG pacing & CSV/JSON export
+│   │       └── warm_calculator.py        # EPA WARM v16 accounting engine
 │   ├── tests/
-│   │   ├── test_warm_engine.py     # EPA WARM formula unit tests
-│   │   └── test_api.py             # API route integration tests
+│   │   ├── test_api.py                   # Endpoint, export & inspector tests
+│   │   ├── test_cv_pipeline.py           # Tracker, pacing & segmentation tests
+│   │   └── test_warm_engine.py           # EPA WARM formula unit tests
 │   ├── requirements.txt
 │   └── run_server.py
-├── frontend/                       # Industrial Control Dashboard
-│   ├── src/
-│   │   ├── components/             # Live HUD, Metrics, Carbon Counter
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── package.json
-│   └── vite.config.js
-└── demo_assets/                    # Sample conveyor video & test traces
+└── frontend/
+    ├── src/
+    │   ├── components/
+    │   │   ├── ContaminationAlertBanner.jsx
+    │   │   ├── FrameInspectorModal.jsx
+    │   │   ├── MaterialBreakdown.jsx
+    │   │   ├── Navbar.jsx
+    │   │   ├── TelemetryCards.jsx
+    │   │   ├── VideoFeed.jsx
+    │   │   └── WarmCalculatorModal.jsx
+    │   ├── App.jsx
+    │   └── main.jsx
+    ├── package.json
+    └── vite.config.js
 ```
 
 ---
 
-## 🛠️ Quick Start & Installation
+## 🛠️ Local Quick Start
 
 ### 1. Prerequisites
+
 - **Python:** 3.11+
-- **Node.js:** 18+
-- **Git**
+- **Node.js:** 20+
 
-### 2. Backend Setup
+### 2. Backend & Unified Production Mode
+
 ```bash
-cd backend
-python -m venv venv
-# Windows:
-.\venv\Scripts\activate
-# Linux/Mac:
-source venv/bin/activate
-
+cd frontend && npm ci && npm run build
+cd ../backend
 pip install -r requirements.txt
 python run_server.py
 ```
-*Backend runs at `http://localhost:8000` (Swagger docs: `/docs`).*
 
-### 3. Frontend Setup
+_App & API run together at `http://localhost:8000` (Swagger API docs at `/docs`, health check at `/health`)._
+
+### 3. Run Tests
+
 ```bash
-cd ../frontend
-npm install
-npm run dev
+cd backend
+pytest -v tests/
 ```
-*Dashboard opens at `http://localhost:5173`.*
-
----
-
-## 🏆 Devpost Arbiter Hacks V1 Alignment
-
-| Criteria (Theme Track) | Weight | How SortStream AI Delivers |
-| :--- | :---: | :--- |
-| **Impact on Waste Problem** | **35%** | Directly tackles MRF sorting contamination and material recovery loss at the primary choke point: the high-speed sorting belt. Quantified via EPA WARM v16. |
-| **Technical Execution** | **25%** | Production-grade pipeline uniting YOLO computer vision, ByteTrack multi-object tracking, FastAPI WebSockets, and real-time React analytics. |
-| **Feasibility & Deployability** | **20%** | Compatible with standard RTSP IP cameras above sorting conveyors. Self-contained simulation mode for one-click reviewer testing. |
-| **Presentation & Demo Clarity** | **20%** | Engaging, visual industrial control room UI with real-time video HUD, live carbon metrics, and audio contamination alerts. |
 
 ---
 
 ## 📄 License
-This project is open-source under the [MIT License](LICENSE).
+
+Open-source under the [MIT License](LICENSE).
