@@ -78,7 +78,7 @@ export default function MaterialBreakdown({ telemetry }) {
               Material Stream Breakdown
             </h2>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div data-tour="export" className="flex items-center gap-1.5">
             <a
               href="/api/stream/export?format=csv"
               download="sortstream-audit-log.csv"

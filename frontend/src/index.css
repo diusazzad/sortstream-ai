@@ -8,6 +8,21 @@
   }
 }
 
+/* Native top-layer modal scroll containment & backdrop */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(5, 7, 12, 0.82);
+  backdrop-filter: blur(6px);
+}
+
 /* Custom scrollbars for industrial UI */
 ::-webkit-scrollbar {
   width: 6px;

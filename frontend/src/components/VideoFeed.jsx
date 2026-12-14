@@ -82,6 +82,8 @@ export default function VideoFeed({ onReset, onOpenInspector }) {
 
           {onOpenInspector && (
             <button
+              type="button"
+              data-tour="inspect"
               onClick={onOpenInspector}
               aria-label="Inspect frame or upload waste photo"
               className="p-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-colors flex items-center gap-1.5 px-2.5 text-xs font-medium"
@@ -93,6 +95,8 @@ export default function VideoFeed({ onReset, onOpenInspector }) {
           )}
 
           <button
+            type="button"
+            data-tour="snapshot"
             onClick={handleSnapshot}
             aria-label="Download diagnostic snapshot"
             className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 transition-colors flex items-center gap-1.5 px-2.5 text-xs font-medium"
@@ -118,7 +122,10 @@ export default function VideoFeed({ onReset, onOpenInspector }) {
       </div>
 
       {/* Main Video Viewport */}
-      <div className="relative aspect-[4/3] w-full bg-zinc-950 flex items-center justify-center overflow-hidden group">
+      <div
+        data-tour="conveyor"
+        className="relative aspect-[4/3] w-full bg-zinc-950 flex items-center justify-center overflow-hidden group"
+      >
         {isPlaying ? (
           <img
             key={streamKey}
