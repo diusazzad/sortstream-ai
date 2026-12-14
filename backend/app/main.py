@@ -187,11 +187,13 @@ def export_audit_log(format: Literal["csv", "json"] = "csv"):
 async def inspect_frame(
     file: Optional[UploadFile] = File(default=None),
     source: str = Form(default="upload"),
+    roi_mode: Literal["full", "center_scan"] = Form(default="full"),
 ):
     """
-    Inspects an uploaded image or the latest live conveyor frame using deterministic
-    PIL + NumPy segmentation and computes EPA WARM v16 carbon & energy impact.
+    Inspects an uploaded image, webcam frame, video frame, or the latest live conveyor frame
+    using deterministic PIL + NumPy segmentation and computes EPA WARM v16 carbon & energy impact.
     """
+    allowed_upload_sources = {"upload", "webcam", "video_frame"}
     if file is not None:
         raw_bytes = await file.read()
         if not raw_bytes:
@@ -209,7 +211,7 @@ async def inspect_frame(
                 status_code=400,
                 detail="Invalid or unsupported image file. Please upload PNG, JPEG, or WebP.",
             ) from exc
-        resolved_source = "upload"
+        resolved_source = source if source in allowed_upload_sources else "upload"
     elif source == "live_snapshot":
         img = stream_manager.get_latest_raw_image()
         resolved_source = "live_snapshot"
@@ -219,7 +221,9 @@ async def inspect_frame(
             detail="Please provide an image file or specify source='live_snapshot'.",
         )
 
-    annotated_img, raw_detections = stream_manager.detector.inspect_image(img)
+    annotated_img, raw_detections = stream_manager.detector.inspect_image(
+        img, center_crop=(roi_mode == "center_scan")
+    )
     annotated_url = WasteDetector.encode_jpeg_data_url(annotated_img, quality=85)
 
     item_details: List[InspectedItemDetail] = []
@@ -246,6 +250,7 @@ async def inspect_frame(
                 avoided_co2e_kg=summary.avoided_co2e_kg,
                 energy_saved_kwh=summary.energy_saved_kwh,
                 is_hazardous=is_hazard,
+                disposal_guidance=det.get("disposal_guidance", ""),
             )
         )
 

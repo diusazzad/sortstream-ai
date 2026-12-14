@@ -39,6 +39,7 @@ class InspectedItemDetail(BaseModel):
     avoided_co2e_kg: float
     energy_saved_kwh: float
     is_hazardous: bool = False
+    disposal_guidance: str = ""
 
 
 class FrameInspectionResponse(BaseModel):
