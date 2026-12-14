@@ -1,10 +1,12 @@
 import React from "react";
-import { ShieldCheck, Sparkles, ScanSearch } from "lucide-react";
+import { ShieldCheck, Sparkles, ScanSearch, Info, Compass } from "lucide-react";
 
 export default function Navbar({
   isConnected,
   onOpenCalculator,
   onOpenInspector,
+  onOpenGuide,
+  onStartTour,
 }) {
   return (
     <header className="border-b border-zinc-800/80 bg-[#0c0e14]/90 backdrop-blur-md sticky top-0 z-40 px-6 py-3.5 flex items-center justify-between">
@@ -32,8 +34,29 @@ export default function Navbar({
         </div>
       </div>
 
-      <div className="flex items-center space-x-2.5">
+      <div className="flex items-center space-x-2">
         <button
+          type="button"
+          onClick={onOpenGuide}
+          className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 transition-all shadow-sm"
+          title="Open Project Briefing & Disclaimers"
+        >
+          <Info className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden lg:inline">Briefing</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onStartTour}
+          className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 transition-all shadow-sm"
+          title="Show Annotated UI Feature Map"
+        >
+          <Compass className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden md:inline">UI Map</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenInspector}
           className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 border border-sky-500/30 transition-all shadow-sm"
         >
@@ -44,6 +67,8 @@ export default function Navbar({
         </button>
 
         <button
+          type="button"
+          data-tour="calculator"
           onClick={onOpenCalculator}
           className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 border border-zinc-700/60 transition-all shadow-sm hover:border-zinc-500"
         >

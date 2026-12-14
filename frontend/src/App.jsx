@@ -6,13 +6,43 @@ import VideoFeed from "./components/VideoFeed";
 import MaterialBreakdown from "./components/MaterialBreakdown";
 import WarmCalculatorModal from "./components/WarmCalculatorModal";
 import FrameInspectorModal from "./components/FrameInspectorModal";
+import WelcomeGuideModal from "./components/WelcomeGuideModal";
+import FeatureTourOverlay from "./components/FeatureTourOverlay";
 import { Shield, Sparkles, ExternalLink, ScanSearch } from "lucide-react";
+
+const WELCOME_STORAGE_KEY = "sortstream_welcome_seen_v1";
 
 export default function App() {
   const [telemetry, setTelemetry] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [isWelcomeOpen, setIsWelcomeOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem(WELCOME_STORAGE_KEY) !== "1";
+    } catch {
+      return true;
+    }
+  });
+
+  const dismissWelcome = () => {
+    setIsWelcomeOpen(false);
+    try {
+      window.localStorage.setItem(WELCOME_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
+
+  const handleTourFeatureTrigger = (featureId) => {
+    setIsTourOpen(false);
+    if (featureId === "inspect") {
+      setIsInspectorOpen(true);
+    } else if (featureId === "calculator") {
+      setIsCalculatorOpen(true);
+    }
+  };
 
   const fetchTelemetry = async () => {
     try {
@@ -50,6 +80,11 @@ export default function App() {
         isConnected={isConnected}
         onOpenCalculator={() => setIsCalculatorOpen(true)}
         onOpenInspector={() => setIsInspectorOpen(true)}
+        onOpenGuide={() => setIsWelcomeOpen(true)}
+        onStartTour={() => {
+          dismissWelcome();
+          setIsTourOpen(true);
+        }}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -127,7 +162,24 @@ export default function App() {
         Engine • Arbiter Hacks V1
       </footer>
 
-      {/* Interactive Modals */}
+      {/* Interactive Modals & Onboarding Tour */}
+      <WelcomeGuideModal
+        isOpen={isWelcomeOpen}
+        onClose={dismissWelcome}
+        onStartTour={() => {
+          dismissWelcome();
+          setIsTourOpen(true);
+        }}
+        onOpenInspector={() => {
+          dismissWelcome();
+          setIsInspectorOpen(true);
+        }}
+      />
+      <FeatureTourOverlay
+        isOpen={isTourOpen}
+        onClose={() => setIsTourOpen(false)}
+        onTriggerFeature={handleTourFeatureTrigger}
+      />
       <WarmCalculatorModal
         isOpen={isCalculatorOpen}
         onClose={() => setIsCalculatorOpen(false)}

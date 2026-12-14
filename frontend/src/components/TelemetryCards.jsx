@@ -10,7 +10,10 @@ export default function TelemetryCards({ telemetry }) {
   const totalMassKg = telemetry?.total_mass_kg ?? 0;
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div
+      data-tour="telemetry"
+      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+    >
       {/* 1. Avoided GHG Emissions */}
       <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-950/40 via-zinc-900/60 to-zinc-900/90 border border-emerald-500/30 shadow-lg relative overflow-hidden group">
         <div className="absolute top-0 right-0 p-3 opacity-10 group-hover:opacity-20 transition-opacity">
