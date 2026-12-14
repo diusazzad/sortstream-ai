@@ -36,10 +36,10 @@ const TOUR_ITEMS = [
   {
     id: "inspect",
     number: 3,
-    tag: "UPLOAD / INSPECT",
-    title: "Upload Photo & Frame Diagnostic Inspector",
+    tag: "UPLOAD / CAM / VIDEO",
+    title: "Multi-Modal Waste Inspector",
     direction:
-      "Click here to upload a waste photo or inspect a live conveyor frame with bounding boxes.",
+      "Upload waste photos, open Live Camera on items, or sample uploaded video clips.",
     color: "#38bdf8", // sky-400
     badgeCls: "bg-sky-500/20 border-sky-400 text-sky-200",
     preferSide: "bottom",

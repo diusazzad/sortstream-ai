@@ -137,6 +137,26 @@ def test_inspect_frame_upload_and_error_handling():
     assert data["annotated_image_data_url"].startswith("data:image/jpeg;base64,")
     detected_materials = {d["material"] for d in data["detections"]}
     assert detected_materials == {"aluminum_can", "e_waste"}
+    assert all(d.get("disposal_guidance") for d in data["detections"])
+
+    # Webcam center_scan ROI mode & video_frame mode
+    buf.seek(0)
+    webcam_resp = client.post(
+        "/api/stream/inspect-frame",
+        files={"file": ("webcam.jpg", buf, "image/jpeg")},
+        data={"source": "webcam", "roi_mode": "center_scan"},
+    )
+    assert webcam_resp.status_code == 200
+    assert webcam_resp.json()["source"] == "webcam"
+
+    buf.seek(0)
+    vid_resp = client.post(
+        "/api/stream/inspect-frame",
+        files={"file": ("clip_frame.jpg", buf, "image/jpeg")},
+        data={"source": "video_frame", "roi_mode": "full"},
+    )
+    assert vid_resp.status_code == 200
+    assert vid_resp.json()["source"] == "video_frame"
 
     # Live snapshot mode
     live_resp = client.post(

@@ -162,8 +162,8 @@ export default function WelcomeGuideModal({
               Watch synthetic MRF items cross <span className="font-mono-code">Y=240px</span> and trigger red E-Waste hazard alerts.
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950/80 border border-zinc-800/80">
-              <span className="font-semibold text-sky-300">2. Inspect / Photo / Snapshot:</span>{" "}
-              Upload waste photos or capture the live belt to inspect multi-object bounding boxes & CO₂e savings.
+              <span className="font-semibold text-sky-300">2. Photo, Live Camera &amp; Video:</span>{" "}
+              Upload waste photos, hold cans/bottles to your webcam, or auto-sample an <span className="font-mono-code">.mp4</span> clip for disposal &amp; CO₂e impact.
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950/80 border border-zinc-800/80">
               <span className="font-semibold text-amber-300">3. Interactive EPA Calculator:</span>{" "}

@@ -34,6 +34,15 @@ CLASSIFIABLE_MATERIALS = [
     MaterialCategory.E_WASTE,
 ]
 
+DISPOSAL_GUIDANCE = {
+    MaterialCategory.ALUMINUM_CAN: "Blue Recycling Bin • Empty & flatten",
+    MaterialCategory.PET_PLASTIC: "Blue Recycling Bin • Rinse bottle, cap on",
+    MaterialCategory.HDPE_PLASTIC: "Blue Recycling Bin • Rinse jug, keep dry",
+    MaterialCategory.CORRUGATED_CARDBOARD: "Paper/OCC Stream • Flatten & keep dry",
+    MaterialCategory.E_WASTE: "QUARANTINE • Hazardous drop-off only (Fire risk)",
+    MaterialCategory.UNKNOWN: "Manual Inspection Required",
+}
+
 
 class SyntheticConveyorGenerator:
     """Generates synthetic conveyor frames with traversing recyclable waste items."""
@@ -376,13 +385,24 @@ class WasteDetector:
 
         return kept
 
-    def inspect_image(self, image: Image.Image) -> Tuple[Image.Image, List[Dict]]:
+    def inspect_image(
+        self, image: Image.Image, center_crop: bool = False
+    ) -> Tuple[Image.Image, List[Dict]]:
         """
         Runs deterministic PIL + NumPy region segmentation & material classification on a single frame.
-        Automatically switches to edge-barrier + spectral clustering on crowded real-world photos.
+        Optionally crops to the central scan zone (`center_crop=True`) for webcam frames so room
+        walls/faces outside the reticle are excluded.
         Returns (annotated_image, detections_list).
         """
         rgb_img = image.convert("RGB")
+        if center_crop:
+            cw, ch = rgb_img.size
+            if cw >= 120 and ch >= 120:
+                left = int(round(cw * 0.18))
+                top = int(round(ch * 0.16))
+                right = int(round(cw * 0.82))
+                bottom = int(round(ch * 0.84))
+                rgb_img = rgb_img.crop((left, top, right, bottom))
         orig_w, orig_h = rgb_img.size
 
         # Cap working display resolution so base64 previews remain responsive
@@ -530,6 +550,9 @@ class WasteDetector:
                     "material": material,
                     "confidence": confidence,
                     "is_hazardous": material == MaterialCategory.E_WASTE,
+                    "disposal_guidance": DISPOSAL_GUIDANCE.get(
+                        material, "Manual Inspection Required"
+                    ),
                 }
             )
 

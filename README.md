@@ -45,11 +45,16 @@ In consumer recycling apps, users take a photo of one item on a clean table. **I
 3. **Contamination & E-Waste Hazard Alerting:**
    - Automatically triggers a high-visibility safety alert banner when `e_waste` crosses the belt or `sorting_purity_percent < 95%`, with an opt-in Web Audio warning chime toggle.
 
-4. **Interactive Single-Frame Diagnostic Inspector (`POST /api/stream/inspect-frame`):**
-   - Allows operators and judges to upload custom PNG/JPEG/WebP images or capture the active conveyor frame.
-   - Uses lightweight **PIL + NumPy** region segmentation (with automatic edge-barrier & spectral splitting on dense scenes) to draw bounding boxes and calculate per-item EPA WARM carbon & energy impacts.
+4. **Multi-Modal Diagnostic Inspector (`Photo / Live Camera / Video Clip`):**
+   - **Static Photo / Belt Snapshot:** Upload PNG/JPEG/WebP or capture the active conveyor belt using lightweight **PIL + NumPy** segmentation with EPA WARM carbon & disposal guidance per item.
+   - **Live Camera Mode (`Webcam / Mobile`):** Opt-in `getUserMedia` live scan-zone reticle (`Center 64% x 68% ROI`) to hold up 1–2 items for instant disposal & CO₂e calculation (volatile RAM only, 0 frames stored).
+   - **Client-Side Video Clip Analyzer (`.mp4 / .webm`):** Upload recorded waste clips—browser `<canvas>` sampling extracts 6 keyframes cleanly with zero server video RAM overhead.
 
-5. **1-Click ESG Audit Log Export (`GET /api/stream/export`):**
+5. **Interactive Guided Briefing & Game-Style UI Feature Map:**
+   - **Briefing Modal:** Summarizes the problem, MRF case study, EPA WARM v16 measurement formula, prototype disclaimer, and **Render Free Tier ~30–45s wake-up note** on initial visit.
+   - **UI Feature Map:** Toggleable game-style overlay marking `LIVE KPIs`, `TRIPWIRE FEED`, `UPLOAD / CAM / VIDEO`, `SNAPSHOT`, `CSV / JSON EXPORT`, and `WARM CALCULATOR` directly over the console.
+
+6. **1-Click ESG Audit Log Export (`GET /api/stream/export`):**
    - Exports timestamped per-item crossings and EPA WARM calculations as downloadable **CSV** (`sortstream-audit-log.csv`) or full session telemetry **JSON** (`sortstream-audit-log.json`).
 
 ---
@@ -163,7 +168,7 @@ pip install -r requirements.txt
 python run_server.py
 ```
 
-_App & API run together at `http://localhost:8000` (Swagger API docs at `/docs`, health check at `/health`)._
+_App & API run together at `http://localhost:8000` (Swagger API docs at `/docs`, health check at `/health`). On the live Render Free Tier deployment (`https://sortstream-ai.onrender.com/`), please allow ~30–45 seconds on the very first cold-start request._
 
 ### 3. Run Tests
 
