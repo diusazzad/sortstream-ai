@@ -257,27 +257,41 @@ class WasteDetector:
         """Classifies a segmented waste region using palette distance + guarded natural-image heuristics."""
         r, g, b = mean_rgb
 
-        # 1. Exact/near match against SortStream palette & inner conveyor fill shades
-        best_cat, best_dist = WasteDetector._match_palette(mean_rgb)
-        if best_cat is not None and best_dist <= 85.0:
-            confidence = max(0.78, min(0.98, 0.98 - (best_dist / 420.0)))
-            return best_cat, round(confidence, 2)
-
-        # 2. Guarded spectral / texture heuristics for natural photo fallback (avoid sky/wall false positives)
+        # 1. Exact/near match against SortStream palette & inner conveyor fill shades (flat/low-noise graphics)
         c_max = max(r, g, b)
         c_min = min(r, g, b)
         sat = (c_max - c_min) / c_max if c_max > 1.0 else 0.0
         val = c_max / 255.0
         texture = float(np.mean(std_rgb))
 
-        if r > g + 35.0 and r > b + 35.0 and g < 150.0:
+        best_cat, best_dist = WasteDetector._match_palette(mean_rgb)
+        if best_cat is not None and (
+            best_dist <= 35.0 or (best_dist <= 85.0 and texture <= 11.0)
+        ):
+            confidence = max(0.78, min(0.98, 0.98 - (best_dist / 420.0)))
+            return best_cat, round(confidence, 2)
+
+        # 2. Guarded spectral / texture heuristics for natural photo fallback (avoid sky/wall false positives)
+
+        if r > g + 52.0 and r > b + 58.0 and g < 140.0:
             return MaterialCategory.E_WASTE, 0.72
         if sat < 0.20 and 0.06 < val < 0.28 and texture > 38.0:
             return MaterialCategory.E_WASTE, 0.62
         if r > g > b and (r - b) > 35.0:
+            # Guard textured human facial/hand skin tones from matching cardboard/HDPE offline
+            is_skin_like = (
+                texture > 8.0
+                and (r - g) < 55.0
+                and g >= 0.45 * r
+                and b >= 0.22 * r
+            )
+            if is_skin_like:
+                return MaterialCategory.UNKNOWN, 0.38
             if g >= 0.65 * r and r > 145.0:
                 return MaterialCategory.HDPE_PLASTIC, 0.68
-            return MaterialCategory.CORRUGATED_CARDBOARD, 0.70
+            if r >= 118.0 and texture <= 26.0:
+                return MaterialCategory.CORRUGATED_CARDBOARD, 0.70
+            return MaterialCategory.UNKNOWN, 0.40
         if g >= r + 14.0 and g >= b + 12.0 and val >= 0.22:
             return MaterialCategory.PET_PLASTIC, 0.71
         if b >= r + 22.0 and val >= 0.38:
@@ -618,6 +632,7 @@ class WasteDetector:
                 fallback_model=settings.gemini_fallback_model,
                 timeout_seconds=settings.gemini_timeout_seconds,
                 allow_large_foreground=(source == "webcam" or center_crop),
+                is_webcam=(source == "webcam"),
             )
             if gemini_result is not None:
                 ai_detections, engine_label = gemini_result

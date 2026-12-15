@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Navbar from "./components/Navbar";
 import TelemetryCards from "./components/TelemetryCards";
 import ContaminationAlertBanner from "./components/ContaminationAlertBanner";
@@ -15,6 +15,7 @@ const WELCOME_STORAGE_KEY = "sortstream_welcome_seen_v1";
 export default function App() {
   const [telemetry, setTelemetry] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [isFeedPlaying, setIsFeedPlaying] = useState(true);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
@@ -44,7 +45,7 @@ export default function App() {
     }
   };
 
-  const fetchTelemetry = async () => {
+  const fetchTelemetry = useCallback(async () => {
     try {
       const res = await fetch("/api/stream/telemetry");
       if (res.ok) {
@@ -57,13 +58,19 @@ export default function App() {
     } catch (err) {
       setIsConnected(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchTelemetry();
+  }, [fetchTelemetry]);
+
+  useEffect(() => {
+    // Pause background telemetry polling when stream is paused or inspector is open
+    if (!isFeedPlaying || isInspectorOpen) return undefined;
+    fetchTelemetry();
     const interval = setInterval(fetchTelemetry, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isFeedPlaying, isInspectorOpen, fetchTelemetry]);
 
   const handleReset = async () => {
     try {
@@ -78,6 +85,7 @@ export default function App() {
     <div className="min-h-screen bg-[#090a0f] text-zinc-100 flex flex-col">
       <Navbar
         isConnected={isConnected}
+        isFeedPlaying={isFeedPlaying}
         onOpenCalculator={() => setIsCalculatorOpen(true)}
         onOpenInspector={() => setIsInspectorOpen(true)}
         onOpenGuide={() => setIsWelcomeOpen(true)}
@@ -98,6 +106,8 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           <div className="lg:col-span-7 flex flex-col">
             <VideoFeed
+              isPlaying={isFeedPlaying}
+              onTogglePlay={() => setIsFeedPlaying((prev) => !prev)}
               onReset={handleReset}
               onOpenInspector={() => setIsInspectorOpen(true)}
             />
