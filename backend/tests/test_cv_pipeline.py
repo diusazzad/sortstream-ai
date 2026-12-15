@@ -190,3 +190,54 @@ def test_heuristic_fallback_rejects_overcast_sky_and_neutral_concrete():
     assert MaterialCategory.ALUMINUM_CAN not in materials
     assert MaterialCategory.PET_PLASTIC not in materials
     assert MaterialCategory.E_WASTE not in materials
+
+
+def test_heuristic_fallback_rejects_textured_human_skin_tones():
+    """Verify textured warm facial/hand skin tones do not trigger false e-waste or cardboard boxes."""
+    import numpy as np
+
+    rng = np.random.default_rng(42)
+    base = np.full((240, 320, 3), [148.0, 102.0, 76.0], dtype=np.float32)
+    noise = rng.normal(0.0, 14.0, size=(240, 320, 3))
+    skin_arr = np.clip(base + noise, 0, 255).astype(np.uint8)
+    img = Image.new("RGB", (640, 480), color=(215, 215, 215))
+    img.paste(Image.fromarray(skin_arr), (160, 120))
+
+    detector = WasteDetector()
+    _, detections, mode, _ = detector.inspect_image_with_meta(
+        img, source="webcam", use_ai=False
+    )
+    assert mode == "heuristic_fallback"
+    materials = [d["material"] for d in detections]
+    assert MaterialCategory.E_WASTE not in materials
+    assert MaterialCategory.CORRUGATED_CARDBOARD not in materials
+
+
+def test_gemini_normalizer_filters_non_waste_labels_and_keeps_polythene():
+    """Verify Gemini box sanitizer strips face/cloth/curtain labels and keeps polythene waste."""
+    from app.core.gemini_vision import _DetectedWasteBox, _normalize_gemini_boxes
+
+    raw = [
+        _DetectedWasteBox(
+            label="Discarded blue cloth",
+            material="unknown",
+            confidence=0.88,
+            box_2d=[500, 100, 800, 300],
+        ),
+        _DetectedWasteBox(
+            label="Human Face",
+            material="e_waste",
+            confidence=0.91,
+            box_2d=[100, 200, 600, 500],
+        ),
+        _DetectedWasteBox(
+            label="Polythene Carry Bag",
+            material="hdpe_plastic",
+            confidence=0.82,
+            box_2d=[420, 450, 650, 620],
+        ),
+    ]
+    kept = _normalize_gemini_boxes(raw, width=640, height=480)
+    assert len(kept) == 1
+    assert kept[0]["material"] == MaterialCategory.HDPE_PLASTIC
+    assert kept[0]["item_label"] == "Polythene Carry Bag"

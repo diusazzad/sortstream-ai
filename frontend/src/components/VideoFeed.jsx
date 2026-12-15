@@ -9,14 +9,28 @@ import {
   ScanSearch,
 } from "lucide-react";
 
-export default function VideoFeed({ onReset, onOpenInspector }) {
-  const [isPlaying, setIsPlaying] = useState(true);
+export default function VideoFeed({
+  isPlaying: controlledPlaying,
+  onTogglePlay,
+  onReset,
+  onOpenInspector,
+}) {
+  const [uncontrolledPlaying, setUncontrolledPlaying] = useState(true);
+  const isPlaying =
+    typeof controlledPlaying === "boolean"
+      ? controlledPlaying
+      : uncontrolledPlaying;
   const [streamKey, setStreamKey] = useState(Date.now());
   const [isResetting, setIsResetting] = useState(false);
 
   const handleTogglePlay = () => {
-    setIsPlaying(!isPlaying);
-    if (!isPlaying) {
+    const nextState = !isPlaying;
+    if (onTogglePlay) {
+      onTogglePlay();
+    } else {
+      setUncontrolledPlaying(nextState);
+    }
+    if (nextState) {
       setStreamKey(Date.now());
     }
   };
@@ -152,10 +166,18 @@ export default function VideoFeed({ onReset, onOpenInspector }) {
         {/* Live Tracking Crosshair Overlay */}
         <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded bg-black/70 backdrop-blur-md border border-zinc-700/60 text-[11px] font-mono-code text-zinc-200 flex items-center space-x-2">
           <Crosshair
-            className="w-3.5 h-3.5 text-emerald-400 animate-spin"
-            style={{ animationDuration: "8s" }}
+            className={`w-3.5 h-3.5 ${
+              isPlaying
+                ? "text-emerald-400 animate-spin"
+                : "text-amber-400"
+            }`}
+            style={isPlaying ? { animationDuration: "8s" } : undefined}
           />
-          <span>VIRTUAL TRIPWIRE ACTIVE: Y=240px</span>
+          <span>
+            {isPlaying
+              ? "VIRTUAL TRIPWIRE ACTIVE: Y=240px"
+              : "VIRTUAL TRIPWIRE PAUSED"}
+          </span>
         </div>
 
         <div className="absolute bottom-3 right-3 px-2 py-0.5 rounded bg-black/60 text-[10px] font-mono-code text-zinc-300">

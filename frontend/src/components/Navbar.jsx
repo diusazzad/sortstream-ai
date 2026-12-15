@@ -3,6 +3,7 @@ import { ShieldCheck, Sparkles, ScanSearch, Info, Compass } from "lucide-react";
 
 export default function Navbar({
   isConnected,
+  isFeedPlaying = true,
   onOpenCalculator,
   onOpenInspector,
   onOpenGuide,
@@ -86,11 +87,19 @@ export default function Navbar({
         <div className="flex items-center space-x-2 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs font-mono-code">
           <span
             className={`inline-block w-2 h-2 rounded-full ${
-              isConnected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"
+              !isConnected
+                ? "bg-rose-500"
+                : isFeedPlaying
+                  ? "bg-emerald-400 animate-pulse"
+                  : "bg-amber-400"
             }`}
           />
           <span className="text-zinc-400 hidden sm:inline">
-            {isConnected ? "FEED LIVE" : "CONNECTING"}
+            {!isConnected
+              ? "CONNECTING"
+              : isFeedPlaying
+                ? "FEED LIVE"
+                : "FEED PAUSED"}
           </span>
         </div>
       </div>

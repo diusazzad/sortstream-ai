@@ -24,18 +24,52 @@ _MODEL_DISPLAY_NAMES = {
 
 _WASTE_VISION_PROMPT = (
     "You are an industrial Material Recovery Facility (MRF) optical sorting inspector.\n"
-    "Detect up to 8 distinct recyclable, divertable, or hazardous waste items in the image.\n"
-    "Map each item strictly into one material class:\n"
-    "- aluminum_can: aluminum beverage/food cans or clean crushed metal cans\n"
-    "- pet_plastic: clear or tinted PET #1 bottles, clamshells, or food trays\n"
-    "- hdpe_plastic: HDPE #2 jugs, milk cartons/jugs, opaque plastic containers, or heavy plastic bags/film\n"
-    "- corrugated_cardboard: cardboard boxes, egg cartons, shipping cartons, paperboard\n"
-    "- e_waste: batteries, smartphones, cables, chargers, circuit boards, laptops, electronics (HAZARD)\n"
-    "- unknown: unclassifiable foil, ceramics, organic debris, or ambiguous trash\n"
-    "STRICT EXCLUSIONS: NEVER detect sky, clouds, horizon, buildings, concrete walls, roads, dirt, grass, "
-    "trees, furniture, people, hands, or tarps/clothing unless explicitly discarded waste bags/wrappers.\n"
-    "If no distinct waste objects are visible, return an empty items list.\n"
+    "Detect up to 12 distinct recyclable, landfill-divertable, or hazardous waste items in the image.\n"
+    "Map each item strictly into one material class with a clear everyday name in `label`:\n"
+    "- aluminum_can: aluminum beverage/food cans, tin cans, or crushed metal cans (e.g. 'Aluminum Soda Can')\n"
+    "- pet_plastic: clear or tinted PET #1 bottles, water/soda bottles, clamshells, or trays (e.g. 'PET Water Bottle', 'Plastic Bottle')\n"
+    "- hdpe_plastic: polythene carry bags, polybags, LDPE/HDPE plastic film, snack wrappers, shopping bags, opaque jugs/containers (e.g. 'Polythene Bag', 'Plastic Wrapper', 'Plastic Jug')\n"
+    "- corrugated_cardboard: cardboard boxes, egg cartons, paperboard cartons, shipping boxes (e.g. 'Cardboard Box', 'Egg Carton')\n"
+    "- e_waste: batteries, smartphones, cables, chargers, circuit boards, earbuds, laptops, electronics (HAZARD)\n"
+    "- unknown: metalized foil pouches, foil scraps, ceramic fragments, or other non-textile ambiguous trash\n"
+    "STRICT EXCLUSIONS: NEVER detect or box human faces, heads, hair, eyes, skin, hands, arms, clothing/hoodies/shirts, "
+    "textile rags/cloths, curtains, picture frames, walls, ceilings, furniture, sky, clouds, horizon, buildings, roads, dirt, grass, or trees.\n"
+    "If no distinct waste objects are present, return an empty items list.\n"
     "Return tightly fitted box_2d [ymin, xmin, ymax, xmax] normalized 0 to 1000."
+)
+
+_NON_WASTE_LABEL_TOKENS = (
+    "face",
+    "person",
+    "human",
+    "head",
+    "hair",
+    "skin",
+    "hand",
+    "finger",
+    "arm",
+    "cloth",
+    "shirt",
+    "hoodie",
+    "jacket",
+    "curtain",
+    "drape",
+    "tarp",
+    "blanket",
+    "wall",
+    "ceiling",
+    "floor",
+    "door",
+    "window",
+    "frame",
+    "sky",
+    "cloud",
+    "building",
+    "tree",
+    "grass",
+    "soil",
+    "dirt",
+    "road",
 )
 
 
@@ -81,6 +115,10 @@ def _normalize_gemini_boxes(
     for item in raw_items:
         if item.confidence < 0.35:
             continue
+        clean_label = item.label.strip()[:48]
+        lowered_tokens = set(clean_label.lower().replace("-", " ").split())
+        if lowered_tokens.intersection(_NON_WASTE_LABEL_TOKENS):
+            continue
         ymin, xmin, ymax, xmax = item.box_2d
         # Clamp 0..1000 and reorder if slightly inverted
         y1_n, y2_n = max(0, min(1000, min(ymin, ymax))), max(0, min(1000, max(ymin, ymax)))
@@ -109,7 +147,7 @@ def _normalize_gemini_boxes(
             {
                 "bbox": [x1, y1, x2, y2],
                 "material": material,
-                "item_label": item.label.strip()[:48],
+                "item_label": clean_label,
                 "confidence": round(min(0.99, max(0.35, float(item.confidence))), 2),
                 "is_hazardous": material == MaterialCategory.E_WASTE,
             }
@@ -122,7 +160,7 @@ def _normalize_gemini_boxes(
         if any(calculate_iou(cand["bbox"], k["bbox"]) > 0.58 for k in kept):
             continue
         kept.append(cand)
-        if len(kept) >= 8:
+        if len(kept) >= 12:
             break
 
     # Sort top-to-bottom, left-to-right and assign 1-based item_index
@@ -140,6 +178,7 @@ def detect_waste_with_gemini(
     fallback_model: str = "gemini-3.5-flash-lite",
     timeout_seconds: float = 20.0,
     allow_large_foreground: bool = False,
+    is_webcam: bool = False,
 ) -> Optional[Tuple[List[Dict], str]]:
     """
     Runs semantic object detection on a single PIL image using the Google Gemini Interactions API.
@@ -173,12 +212,20 @@ def detect_waste_with_gemini(
         http_options={"timeout": int(max(5.0, timeout_seconds) * 1000)},
     )
 
+    prompt_text = _WASTE_VISION_PROMPT
+    if is_webcam:
+        prompt_text += (
+            "\nLIVE WEBCAM FRAME: Detect ONLY waste/recyclable items held intentionally "
+            "in front of the camera. Strictly ignore the person's face, body, hoodie, "
+            "hands, room walls, curtain, or framed background objects."
+        )
+
     for model_name in models_to_try:
         try:
             interaction = client.interactions.create(
                 model=model_name,
                 input=[
-                    {"type": "text", "text": _WASTE_VISION_PROMPT},
+                    {"type": "text", "text": prompt_text},
                     {"type": "image", "data": b64_payload, "mime_type": "image/jpeg"},
                 ],
                 response_format={
