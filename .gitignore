@@ -54,6 +54,7 @@ weights/
 datasets/
 test_videos/*.mp4
 !test_videos/sample_conveyor.mp4
+demo_assets/*.mp4
 
 # OS & Editor
 .DS_Store

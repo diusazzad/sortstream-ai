@@ -190,3 +190,65 @@ def test_root_serves_frontend_when_dist_exists():
         assert "text/html" in response.headers["content-type"]
     else:
         assert response.status_code == 404
+
+
+def test_inspect_frame_gemini_vision_mock_and_graceful_fallback(monkeypatch):
+    """Verify Gemini Vision path honors custom header & degrades cleanly on API failure without leaking secrets."""
+    import app.core.detector as detector_mod
+
+    # Non-palette dense textured photo so Synthetic Palette Fast-Path does not intercept
+    img = Image.new("RGB", (640, 480), color=(190, 195, 198))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 240, 640, 480], fill=(102, 96, 88))
+    draw.rectangle([240, 280, 360, 390], fill=(168, 122, 82))
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+
+    def _fake_gemini_success(**kwargs):
+        assert kwargs["api_key"] == "dummy-test-key-never-logged"
+        return (
+            [
+                {
+                    "item_index": 1,
+                    "bbox": [240.0, 280.0, 360.0, 390.0],
+                    "material": MaterialCategory.CORRUGATED_CARDBOARD,
+                    "item_label": "Egg Carton",
+                    "confidence": 0.91,
+                    "is_hazardous": False,
+                }
+            ],
+            "Gemini 3.1 Flash-Lite Vision",
+        )
+
+    monkeypatch.setattr(detector_mod, "detect_waste_with_gemini", _fake_gemini_success)
+    buf.seek(0)
+    resp = client.post(
+        "/api/stream/inspect-frame",
+        files={"file": ("dump.jpg", buf, "image/jpeg")},
+        data={"source": "video_frame", "roi_mode": "full"},
+        headers={"X-Gemini-Api-Key": "dummy-test-key-never-logged"},
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["engine_mode"] == "gemini_vision"
+    assert payload["engine_label"] == "Gemini 3.1 Flash-Lite Vision"
+    assert payload["items_detected"] == 1
+    assert payload["detections"][0]["material"] == "corrugated_cardboard"
+    assert payload["detections"][0]["item_label"] == "Egg Carton"
+    assert payload["total_avoided_co2e_kg"] > 0
+    assert "dummy-test-key-never-logged" not in resp.text
+
+    # Simulate Gemini outage/quota exhaustion -> graceful 200 fallback
+    monkeypatch.setattr(detector_mod, "detect_waste_with_gemini", lambda **kwargs: None)
+    buf.seek(0)
+    fb_resp = client.post(
+        "/api/stream/inspect-frame",
+        files={"file": ("dump.jpg", buf, "image/jpeg")},
+        data={"source": "video_frame", "roi_mode": "full"},
+        headers={"X-Gemini-Api-Key": "dummy-test-key-never-logged"},
+    )
+    assert fb_resp.status_code == 200
+    fb_data = fb_resp.json()
+    assert fb_data["engine_mode"] == "heuristic_fallback"
+    assert fb_data["engine_label"] == "Offline Zero-GPU Heuristic"

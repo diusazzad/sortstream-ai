@@ -172,3 +172,21 @@ def test_stream_endpoints():
     reset_resp = client.post("/api/stream/reset")
     assert reset_resp.status_code == 200
     assert reset_resp.json()["status"] == "reset"
+
+
+def test_heuristic_fallback_rejects_overcast_sky_and_neutral_concrete():
+    """Verify hardened offline heuristic does not misclassify overcast sky or grey wall as aluminum/PET."""
+    detector = WasteDetector()
+    img = Image.new("RGB", (640, 480), color=(222, 226, 225))  # Bright overcast sky
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 120, 220, 320], fill=(84, 86, 79))  # Neutral grey-green concrete wall
+    draw.rectangle([20, 320, 220, 470], fill=(29, 37, 49))  # Dark navy cloth/tarp
+
+    _, detections, mode, _ = detector.inspect_image_with_meta(
+        img, source="video_frame", use_ai=False
+    )
+    assert mode == "heuristic_fallback"
+    materials = [d["material"] for d in detections]
+    assert MaterialCategory.ALUMINUM_CAN not in materials
+    assert MaterialCategory.PET_PLASTIC not in materials
+    assert MaterialCategory.E_WASTE not in materials

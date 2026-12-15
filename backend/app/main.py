@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import List, Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -188,10 +188,12 @@ async def inspect_frame(
     file: Optional[UploadFile] = File(default=None),
     source: str = Form(default="upload"),
     roi_mode: Literal["full", "center_scan"] = Form(default="full"),
+    x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
 ):
     """
     Inspects an uploaded image, webcam frame, video frame, or the latest live conveyor frame
-    using deterministic PIL + NumPy segmentation and computes EPA WARM v16 carbon & energy impact.
+    using hybrid Gemini Vision (when configured) with deterministic PIL + NumPy fallback,
+    and computes EPA WARM v16 carbon & energy impact.
     """
     allowed_upload_sources = {"upload", "webcam", "video_frame"}
     if file is not None:
@@ -221,8 +223,14 @@ async def inspect_frame(
             detail="Please provide an image file or specify source='live_snapshot'.",
         )
 
-    annotated_img, raw_detections = stream_manager.detector.inspect_image(
-        img, center_crop=(roi_mode == "center_scan")
+    annotated_img, raw_detections, engine_mode, engine_label = (
+        stream_manager.detector.inspect_image_with_meta(
+            img,
+            center_crop=(roi_mode == "center_scan"),
+            source=resolved_source,
+            gemini_api_key=x_gemini_api_key,
+            use_ai=True,
+        )
     )
     annotated_url = WasteDetector.encode_jpeg_data_url(annotated_img, quality=85)
 
@@ -244,6 +252,7 @@ async def inspect_frame(
             InspectedItemDetail(
                 item_index=det["item_index"],
                 material=det["material"],
+                item_label=det.get("item_label", ""),
                 confidence=det["confidence"],
                 bounding_box=det["bbox"],
                 mass_grams=summary.mass_grams,
@@ -265,6 +274,8 @@ async def inspect_frame(
         total_mass_kg=round(total_mass_g / 1000.0, 4),
         total_avoided_co2e_kg=round(total_co2e, 4),
         total_energy_saved_kwh=round(total_energy, 4),
+        engine_mode=engine_mode,
+        engine_label=engine_label,
         annotated_image_data_url=annotated_url,
         detections=item_details,
     )

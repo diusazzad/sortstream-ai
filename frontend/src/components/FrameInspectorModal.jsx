@@ -15,6 +15,9 @@ import {
   Square,
   Play,
   RefreshCw,
+  Sparkles,
+  Cpu,
+  KeyRound,
 } from "lucide-react";
 
 const LABEL_MAP = {
@@ -25,6 +28,92 @@ const LABEL_MAP = {
   e_waste: "E-Waste / Hazard",
   unknown: "Unclassified",
 };
+
+function computeBoxIoU(boxA, boxB) {
+  const xA = Math.max(boxA[0], boxB[0]);
+  const yA = Math.max(boxA[1], boxB[1]);
+  const xB = Math.min(boxA[2], boxB[2]);
+  const yB = Math.min(boxA[3], boxB[3]);
+  const interArea = Math.max(0, xB - xA) * Math.max(0, yB - yA);
+  if (interArea <= 0) return 0;
+  const areaA = Math.max(1e-6, (boxA[2] - boxA[0]) * (boxA[3] - boxA[1]));
+  const areaB = Math.max(1e-6, (boxB[2] - boxB[0]) * (boxB[3] - boxB[1]));
+  return interArea / (areaA + areaB - interArea);
+}
+
+/**
+ * Deduplicates waste detections across sampled video keyframes via normalized IoU + centroid
+ * association (mirroring ConveyorTripwireTracker) so stationary scenes do not double-count 6x.
+ */
+function deduplicateClipSamples(samples) {
+  const tracks = [];
+  let rawHits = 0;
+
+  for (const sample of samples) {
+    const rep = sample.report;
+    const w = Math.max(1, rep.image_width || 640);
+    const h = Math.max(1, rep.image_height || 480);
+
+    for (const det of rep.detections || []) {
+      rawHits += 1;
+      const [x1, y1, x2, y2] = det.bounding_box || [0, 0, 0, 0];
+      const normBox = [x1 / w, y1 / h, x2 / w, y2 / h];
+      const cx = (normBox[0] + normBox[2]) / 2;
+      const cy = (normBox[1] + normBox[3]) / 2;
+      const label = (det.item_label || "").trim().toLowerCase();
+
+      let matched = null;
+      let bestScore = -1;
+      for (const tr of tracks) {
+        if (tr.material !== det.material) continue;
+        const iou = computeBoxIoU(normBox, tr.normBox);
+        const dist = Math.hypot(cx - tr.cx, cy - tr.cy);
+        const sameLabel = label && tr.label && label === tr.label;
+        const distLimit = sameLabel ? 0.18 : 0.12;
+        if (iou >= 0.22 || dist <= distLimit) {
+          const score = iou + (1 - dist);
+          if (score > bestScore) {
+            bestScore = score;
+            matched = tr;
+          }
+        }
+      }
+
+      if (matched) {
+        matched.normBox = normBox;
+        matched.cx = cx;
+        matched.cy = cy;
+        if ((det.confidence || 0) > matched.confidence) {
+          matched.confidence = det.confidence || 0;
+        }
+      } else {
+        tracks.push({
+          material: det.material,
+          label,
+          normBox,
+          cx,
+          cy,
+          confidence: det.confidence || 0,
+          massGrams: det.mass_grams || 0,
+          co2e: det.avoided_co2e_kg || 0,
+          kwh: det.energy_saved_kwh || 0,
+          isHazardous: !!det.is_hazardous,
+        });
+      }
+    }
+  }
+
+  return tracks.reduce(
+    (acc, tr) => ({
+      uniqueItems: acc.uniqueItems + 1,
+      rawHits,
+      co2e: acc.co2e + tr.co2e,
+      kwh: acc.kwh + tr.kwh,
+      hazards: acc.hazards + (tr.isHazardous ? 1 : 0),
+    }),
+    { uniqueItems: 0, rawHits, co2e: 0, kwh: 0, hazards: 0 },
+  );
+}
 
 const TAB_ITEMS = [
   { id: "photo", label: "Photo / Belt Snapshot", icon: Upload },
@@ -89,6 +178,10 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
   const [samplingProgress, setSamplingProgress] = useState(null);
   const [videoSamples, setVideoSamples] = useState([]);
 
+  // Optional session-only user-provided Gemini API key (never saved to storage)
+  const [showKeyInput, setShowKeyInput] = useState(false);
+  const [customGeminiKey, setCustomGeminiKey] = useState("");
+
   const stopWebcam = useCallback(() => {
     setAutoScan(false);
     setWebcamActive(false);
@@ -140,8 +233,14 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
           formData.append("file", file);
         }
 
+        const headers = {};
+        if (customGeminiKey.trim()) {
+          headers["X-Gemini-Api-Key"] = customGeminiKey.trim();
+        }
+
         const res = await fetch("/api/stream/inspect-frame", {
           method: "POST",
+          headers,
           body: formData,
         });
 
@@ -161,7 +260,7 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
         if (!silent) setLoading(false);
       }
     },
-    [],
+    [customGeminiKey],
   );
 
   const captureElementToBlob = useCallback(async (videoEl, cropCenter) => {
@@ -324,21 +423,16 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
         setError(err.message);
         break;
       }
+      if (idx < count - 1) {
+        await new Promise((r) => setTimeout(r, 180));
+      }
     }
     setSamplingProgress(null);
   };
 
   if (!isOpen) return null;
 
-  const clipTotals = videoSamples.reduce(
-    (acc, s) => ({
-      items: acc.items + (s.report.items_detected || 0),
-      co2e: acc.co2e + (s.report.total_avoided_co2e_kg || 0),
-      kwh: acc.kwh + (s.report.total_energy_saved_kwh || 0),
-      hazards: acc.hazards + (s.report.hazardous_count || 0),
-    }),
-    { items: 0, co2e: 0, kwh: 0, hazards: 0 },
-  );
+  const clipTotals = deduplicateClipSamples(videoSamples);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
@@ -615,9 +709,14 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
 
               {videoSamples.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-zinc-800">
-                  <div className="flex flex-wrap items-center justify-between text-xs font-mono-code">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-code">
                     <span className="text-emerald-300 font-semibold">
-                      Clip Sample Summary ({videoSamples.length} keyframes): {clipTotals.items} detections
+                      Deduplicated Summary ({videoSamples.length} keyframes):{" "}
+                      {clipTotals.uniqueItems} unique item
+                      {clipTotals.uniqueItems === 1 ? "" : "s"}{" "}
+                      <span className="text-zinc-400 font-normal">
+                        ({clipTotals.rawHits} frame hits tracked)
+                      </span>
                     </span>
                     <span className="text-zinc-200">
                       {clipTotals.co2e.toFixed(4)} kg CO₂e • {clipTotals.kwh.toFixed(3)} kWh
@@ -651,8 +750,7 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
 
           {loading && (
             <div className="p-6 rounded-xl border border-zinc-800 bg-zinc-900/40 text-center text-sm text-zinc-300 font-mono-code">
-              Running PIL + NumPy edge-barrier segmentation &amp; EPA WARM v16
-              carbon attribution...
+              Running Semantic Vision AI / PIL+NumPy waste segmentation &amp; EPA WARM v16 carbon attribution...
             </div>
           )}
 
@@ -665,6 +763,33 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
 
           {report && !loading && (
             <div className="space-y-4">
+              {/* Engine Transparency Badge */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono-code ${
+                    report.engine_mode === "gemini_vision"
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                      : report.engine_mode === "synthetic_conveyor"
+                        ? "bg-sky-500/15 border-sky-500/40 text-sky-300"
+                        : "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                  }`}
+                >
+                  {report.engine_mode === "gemini_vision" ? (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  ) : (
+                    <Cpu className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    Engine: {report.engine_label || "Offline Zero-GPU Heuristic"}
+                  </span>
+                </div>
+                {report.engine_mode === "heuristic_fallback" && (
+                  <span className="text-[11px] text-zinc-400">
+                    Offline fallback active — set GEMINI_API_KEY for messy outdoor scenes
+                  </span>
+                )}
+              </div>
+
               {report.hazardous_detected && (
                 <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-xs text-rose-100 flex items-center gap-2.5">
                   <ShieldAlert className="w-4 h-4 text-rose-400 flex-shrink-0" />
@@ -750,12 +875,17 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
                             : "bg-zinc-900/60 border-zinc-800"
                         }`}
                       >
-                        <div className="flex items-center justify-between font-semibold text-zinc-100 mb-1">
-                          <span>
+                        <div className="flex items-center justify-between gap-2 font-semibold text-zinc-100 mb-1">
+                          <span className="truncate">
                             #{item.item_index}{" "}
                             {LABEL_MAP[item.material] || item.material}
+                            {item.item_label ? (
+                              <span className="ml-1.5 text-[10px] font-normal text-sky-300">
+                                ({item.item_label})
+                              </span>
+                            ) : null}
                           </span>
-                          <span className="font-mono-code text-emerald-400">
+                          <span className="font-mono-code text-emerald-400 flex-shrink-0">
                             {Math.round(item.confidence * 100)}% conf
                           </span>
                         </div>
@@ -789,11 +919,30 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-zinc-800/80 bg-zinc-950/60 flex items-center justify-between text-xs text-zinc-400">
-          <span className="font-mono-code">
-            Zero-GPU Heuristic Prototype (Volatile RAM, 0 frames stored) •
-            YOLOv8/ONNX Drop-in Ready
-          </span>
+        <div className="px-6 py-3 border-t border-zinc-800/80 bg-zinc-950/60 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono-code">
+              Hybrid Gemini Vision + Zero-GPU Fallback • Volatile RAM (0 frames stored)
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowKeyInput((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-700 hover:border-zinc-500 text-[11px] text-zinc-300"
+            >
+              <KeyRound className="w-3 h-3 text-amber-400" />
+              <span>{customGeminiKey ? "Custom Key Set" : "Custom API Key"}</span>
+            </button>
+            {showKeyInput && (
+              <input
+                type="password"
+                value={customGeminiKey}
+                onChange={(e) => setCustomGeminiKey(e.target.value)}
+                placeholder="Optional Gemini API Key (session memory only)"
+                aria-label="Optional Gemini API key"
+                className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[11px] text-zinc-100 w-56 focus:outline-none focus:border-emerald-400"
+              />
+            )}
+          </div>
           <button
             type="button"
             onClick={() => {

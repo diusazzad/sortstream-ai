@@ -45,10 +45,10 @@ In consumer recycling apps, users take a photo of one item on a clean table. **I
 3. **Contamination & E-Waste Hazard Alerting:**
    - Automatically triggers a high-visibility safety alert banner when `e_waste` crosses the belt or `sorting_purity_percent < 95%`, with an opt-in Web Audio warning chime toggle.
 
-4. **Multi-Modal Diagnostic Inspector (`Photo / Live Camera / Video Clip`):**
-   - **Static Photo / Belt Snapshot:** Upload PNG/JPEG/WebP or capture the active conveyor belt using lightweight **PIL + NumPy** segmentation with EPA WARM carbon & disposal guidance per item.
-   - **Live Camera Mode (`Webcam / Mobile`):** Opt-in `getUserMedia` live scan-zone reticle (`Center 64% x 68% ROI`) to hold up 1–2 items for instant disposal & CO₂e calculation (volatile RAM only, 0 frames stored).
-   - **Client-Side Video Clip Analyzer (`.mp4 / .webm`):** Upload recorded waste clips—browser `<canvas>` sampling extracts 6 keyframes cleanly with zero server video RAM overhead.
+4. **Hybrid Multi-Modal Diagnostic Inspector (`Photo / Live Camera / Video Clip`):**
+   - **Semantic AI Vision + Zero-GPU Fallback:** Inspects real-world clutter, skies, and overlapping waste cleanly via Google Gemini Vision (`google-genai`, `gemini-3.1-flash-lite` primary / `gemini-3.5-flash-lite` fallback) when `GEMINI_API_KEY` is configured, while falling back cleanly to a sky/wall-guarded PIL + NumPy heuristic offline (`Zero-RAM overhead`).
+   - **Static Photo / Belt Snapshot & Live Camera (`Webcam / Mobile`):** Upload PNG/JPEG/WebP, snapshot the belt, or scan items inside the `Center 64% x 68% ROI` reticle with EPA WARM v16 carbon attribution & disposal guidance (volatile RAM only, 0 frames stored).
+   - **Client-Side Video Clip Analyzer (`.mp4 / .webm`) with Cross-Frame Deduplication:** Samples 6 keyframes cleanly in-browser and runs normalized **IoU + centroid** tracking across frames so stationary items never double-count `6x`.
 
 5. **Interactive Guided Briefing & Game-Style UI Feature Map:**
    - **Briefing Modal:** Summarizes the problem, MRF case study, EPA WARM v16 measurement formula, prototype disclaimer, and **Render Free Tier ~30–45s wake-up note** on initial visit.
@@ -165,10 +165,12 @@ sortstream-ai/
 cd frontend && npm ci && npm run build
 cd ../backend
 pip install -r requirements.txt
+# Optional (for Semantic AI Vision on real-world photos/videos): copy .env.example to .env
+cp .env.example .env
 python run_server.py
 ```
 
-_App & API run together at `http://localhost:8000` (Swagger API docs at `/docs`, health check at `/health`). On the live Render Free Tier deployment (`https://sortstream-ai.onrender.com/`), please allow ~30–45 seconds on the very first cold-start request._
+_App & API run together at `http://localhost:8000` (Swagger API docs at `/docs`, health check at `/health`). Set `GEMINI_API_KEY` in environment variables (e.g. Render Dashboard or local gitignored `backend/.env`) to enable Gemini Semantic Vision; without it, SortStream automatically uses the offline deterministic/heuristic fallback. On the live Render Free Tier deployment (`https://sortstream-ai.onrender.com/`), please allow ~30–45 seconds on the very first cold-start request._
 
 ### 3. Run Tests
 
@@ -179,6 +181,8 @@ pytest -v tests/
 
 ---
 
-## 📄 License
+## 📜 Attributions & License
 
-Open-source under the [MIT License](LICENSE).
+- **Google Gemini API (`google-genai`):** Optional third-party semantic object-detection backend for real-world photo & video inspection (`gemini-3.1-flash-lite` / `gemini-3.5-flash-lite`), paired with SortStream's custom EPA WARM engine and IoU tripwire tracker.
+- **U.S. EPA WARM v16:** Official lifecycle GHG and energy savings methodology.
+- Open-source under the [MIT License](LICENSE).

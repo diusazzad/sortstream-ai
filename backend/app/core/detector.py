@@ -13,7 +13,9 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw
 
+from ..config import settings
 from ..schemas.waste_event import MaterialCategory
+from .gemini_vision import detect_waste_with_gemini
 from .tracker import TrackedItem, calculate_iou
 
 # Standard Color Mapping per Material Class
@@ -33,6 +35,15 @@ CLASSIFIABLE_MATERIALS = [
     MaterialCategory.CORRUGATED_CARDBOARD,
     MaterialCategory.E_WASTE,
 ]
+
+_SHORT_HUD_NAMES = {
+    MaterialCategory.ALUMINUM_CAN: "ALUM",
+    MaterialCategory.PET_PLASTIC: "PET #1",
+    MaterialCategory.HDPE_PLASTIC: "HDPE #2",
+    MaterialCategory.CORRUGATED_CARDBOARD: "CARDBOARD",
+    MaterialCategory.E_WASTE: "E-WASTE",
+    MaterialCategory.UNKNOWN: "OTHER",
+}
 
 DISPOSAL_GUIDANCE = {
     MaterialCategory.ALUMINUM_CAN: "Blue Recycling Bin • Empty & flatten",
@@ -219,13 +230,9 @@ class WasteDetector:
         return hud_img
 
     @staticmethod
-    def _classify_region(
-        mean_rgb: Tuple[float, float, float], std_rgb: Tuple[float, float, float]
-    ) -> Tuple[MaterialCategory, float]:
-        """Classifies a segmented waste region using palette distance + spectral/texture heuristics."""
+    def _match_palette(mean_rgb: Tuple[float, float, float]) -> Tuple[Optional[MaterialCategory], float]:
+        """Returns closest SortStream palette material and Euclidean RGB distance."""
         r, g, b = mean_rgb
-
-        # 1. Check Euclidean match against SortStream palette & inner fill shades
         best_cat = None
         best_dist = float("inf")
         for cat in CLASSIFIABLE_MATERIALS:
@@ -241,12 +248,22 @@ class WasteDetector:
             if dist < best_dist:
                 best_dist = dist
                 best_cat = cat
+        return best_cat, best_dist
 
+    @staticmethod
+    def _classify_region(
+        mean_rgb: Tuple[float, float, float], std_rgb: Tuple[float, float, float]
+    ) -> Tuple[MaterialCategory, float]:
+        """Classifies a segmented waste region using palette distance + guarded natural-image heuristics."""
+        r, g, b = mean_rgb
+
+        # 1. Exact/near match against SortStream palette & inner conveyor fill shades
+        best_cat, best_dist = WasteDetector._match_palette(mean_rgb)
         if best_cat is not None and best_dist <= 85.0:
             confidence = max(0.78, min(0.98, 0.98 - (best_dist / 420.0)))
             return best_cat, round(confidence, 2)
 
-        # 2. Spectral / natural photo heuristics for real uploaded images
+        # 2. Guarded spectral / texture heuristics for natural photo fallback (avoid sky/wall false positives)
         c_max = max(r, g, b)
         c_min = min(r, g, b)
         sat = (c_max - c_min) / c_max if c_max > 1.0 else 0.0
@@ -254,21 +271,21 @@ class WasteDetector:
         texture = float(np.mean(std_rgb))
 
         if r > g + 35.0 and r > b + 35.0 and g < 150.0:
-            return MaterialCategory.E_WASTE, 0.84
-        if sat < 0.22 and val > 0.55:
-            return MaterialCategory.ALUMINUM_CAN, 0.81
-        if sat < 0.28 and val < 0.38 and texture > 24.0:
-            return MaterialCategory.E_WASTE, 0.77
+            return MaterialCategory.E_WASTE, 0.72
+        if sat < 0.20 and 0.06 < val < 0.28 and texture > 38.0:
+            return MaterialCategory.E_WASTE, 0.62
         if r > g > b and (r - b) > 35.0:
             if g >= 0.65 * r and r > 145.0:
-                return MaterialCategory.HDPE_PLASTIC, 0.80
-            return MaterialCategory.CORRUGATED_CARDBOARD, 0.82
-        if g >= r and g >= b:
-            return MaterialCategory.PET_PLASTIC, 0.83
-        if b > r:
-            return MaterialCategory.ALUMINUM_CAN, 0.80
+                return MaterialCategory.HDPE_PLASTIC, 0.68
+            return MaterialCategory.CORRUGATED_CARDBOARD, 0.70
+        if g >= r + 14.0 and g >= b + 12.0 and val >= 0.22:
+            return MaterialCategory.PET_PLASTIC, 0.71
+        if b >= r + 22.0 and val >= 0.38:
+            return MaterialCategory.ALUMINUM_CAN, 0.66
+        if sat < 0.14 and 0.55 <= val <= 0.80 and texture > 28.0:
+            return MaterialCategory.ALUMINUM_CAN, 0.58
 
-        return MaterialCategory.PET_PLASTIC, 0.74
+        return MaterialCategory.UNKNOWN, 0.42
 
     @staticmethod
     def _segment_dense_scene(arr: np.ndarray) -> List[Tuple[int, int, int, int, int]]:
@@ -298,12 +315,11 @@ class WasteDetector:
         val = c_max / 255.0
 
         # Bucket IDs:
-        # 1 = Red / Dark Hazard, 2 = Cardboard Brown, 3 = Amber HDPE,
-        # 4 = Green PET, 5 = Blue/Metallic/Bright White, 0 = Dark Shadow/Background
+        # 1 = Red Hazard, 2 = Cardboard Brown, 3 = Amber HDPE,
+        # 4 = Distinct Green PET, 5 = Chromatic Blue / Textured Bright Aluminum, 0 = Sky/Wall/Shadow
         buckets = np.zeros((h, w), dtype=np.int32)
-        buckets[(sat < 0.24) & (val >= 0.45)] = 5
-        buckets[(b > r + 8.0) & (b >= g - 5.0)] = 5
-        buckets[(g >= r) & (g >= b) & (val >= 0.20)] = 4
+        buckets[(b >= r + 20.0) & (b >= g - 5.0) & (val >= 0.35)] = 5
+        buckets[(g >= r + 12.0) & (g >= b + 10.0) & (val >= 0.20)] = 4
         buckets[(r > 145.0) & (g >= 0.62 * r) & (r > b + 35.0)] = 3
         buckets[(r > g + 8.0) & (g > b) & (r - b > 30.0) & (buckets == 0)] = 2
         buckets[(r > g + 35.0) & (r > b + 35.0) & (g < 150.0)] = 1
@@ -385,14 +401,58 @@ class WasteDetector:
 
         return kept
 
-    def inspect_image(
-        self, image: Image.Image, center_crop: bool = False
-    ) -> Tuple[Image.Image, List[Dict]]:
+    @staticmethod
+    def _render_inspection_annotations(
+        rgb_img: Image.Image, detections: List[Dict]
+    ) -> Image.Image:
+        """Draws clean color-coded bounding boxes and item badges onto a copy of rgb_img."""
+        annotated = rgb_img.copy()
+        draw = ImageDraw.Draw(annotated)
+        w, _ = annotated.size
+
+        for det in detections:
+            x1, y1, x2, y2 = [int(round(v)) for v in det["bbox"]]
+            material = det["material"]
+            confidence = det["confidence"]
+            idx = det["item_index"]
+            item_label = (det.get("item_label") or "").strip()
+
+            color = MATERIAL_PALETTE.get(material, (200, 200, 200))
+            draw.rectangle([x1, y1, x2, y2], outline=color, width=3)
+
+            short_mat = _SHORT_HUD_NAMES.get(material, material.value.upper())
+            if item_label and len(item_label) <= 14:
+                badge = f"#{idx} {item_label.upper()} ({int(confidence * 100)}%)"
+            else:
+                badge = f"#{idx} {short_mat} ({int(confidence * 100)}%)"
+            if material == MaterialCategory.E_WASTE:
+                badge += " [HAZ]"
+
+            badge_h = 18
+            badge_w = min(w - 2, max(78, int(len(badge) * 6.3) + 8))
+            badge_x = min(x1, max(0, w - badge_w - 1))
+            top_y = max(0, y1 - badge_h)
+            draw.rectangle(
+                [badge_x, top_y, badge_x + badge_w, top_y + badge_h], fill=color
+            )
+            draw.text((badge_x + 4, top_y + 3), badge, fill=(10, 10, 10))
+
+        return annotated
+
+    def inspect_image_with_meta(
+        self,
+        image: Image.Image,
+        center_crop: bool = False,
+        source: str = "upload",
+        gemini_api_key: Optional[str] = None,
+        use_ai: bool = True,
+    ) -> Tuple[Image.Image, List[Dict], str, str]:
         """
-        Runs deterministic PIL + NumPy region segmentation & material classification on a single frame.
-        Optionally crops to the central scan zone (`center_crop=True`) for webcam frames so room
-        walls/faces outside the reticle are excluded.
-        Returns (annotated_image, detections_list).
+        Runs hybrid waste inspection:
+        1) Instant deterministic palette CV for clean synthetic conveyor snapshots & test fixtures.
+        2) Semantic Google Gemini Vision API (when configured) for real-world photos, webcam & videos.
+        3) Hardened PIL + NumPy heuristic fallback when offline or unconfigured.
+        Returns (annotated_image, detections_list, engine_mode, engine_label).
         """
         rgb_img = image.convert("RGB")
         if center_crop:
@@ -415,7 +475,7 @@ class WasteDetector:
 
         w, h = rgb_img.size
 
-        # Downsample for fast O(N) segmentation
+        # Downsample for fast O(N) synthetic/background screening
         analysis_w = min(160, max(32, w))
         analysis_h = max(24, int(round(h * (analysis_w / max(w, 1)))))
         small_img = rgb_img.resize((analysis_w, analysis_h), Image.Resampling.BILINEAR)
@@ -500,54 +560,106 @@ class WasteDetector:
                     continue
                 raw_regions.append((area, min_x, min_y, max_x + 1, max_y + 1))
 
-        # Check if Pass 1 merged objects across a cluttered real-world scene
+        scale_x = w / float(analysis_w)
+        scale_y = h / float(analysis_h)
+        full_arr = np.asarray(rgb_img, dtype=np.float32)
+
+        def _extract_region_stats(sx1: int, sy1: int, sx2: int, sy2: int):
+            x1 = max(0, min(w - 1, int(round(sx1 * scale_x))))
+            y1 = max(0, min(h - 1, int(round(sy1 * scale_y))))
+            x2 = max(x1 + 1, min(w, int(round(sx2 * scale_x))))
+            y2 = max(y1 + 1, min(h, int(round(sy2 * scale_y))))
+            patch = full_arr[y1:y2, x1:x2]
+            if patch.size == 0:
+                return None
+            ph, pw = patch.shape[:2]
+            core = patch[
+                int(ph * 0.15) : max(int(ph * 0.15) + 1, int(ph * 0.85)),
+                int(pw * 0.15) : max(int(pw * 0.15) + 1, int(pw * 0.85)),
+            ]
+            mean_rgb = tuple(float(v) for v in np.mean(core, axis=(0, 1)))
+            std_rgb = tuple(float(v) for v in np.std(core, axis=(0, 1)))
+            return x1, y1, x2, y2, mean_rgb, std_rgb
+
+        # Fast-path: if uniform dark belt + clean palette shapes, run zero-latency deterministic CV
         has_mega_blob = any(
             ((r[3] - r[1]) * (r[4] - r[2])) > 0.42 * total_grid_area
             for r in raw_regions
         )
-        if border_std > 40.0 or has_mega_blob:
+        is_synthetic_palette = False
+        if source == "live_snapshot":
+            is_synthetic_palette = True
+        elif raw_regions and not has_mega_blob:
+            exact_synthetic = True
+            matched_all = True
+            for _, sx1, sy1, sx2, sy2 in raw_regions[:8]:
+                stats = _extract_region_stats(sx1, sy1, sx2, sy2)
+                if stats is None:
+                    matched_all = False
+                    exact_synthetic = False
+                    break
+                _, dist = self._match_palette(stats[4])
+                tex = float(np.mean(stats[5]))
+                if dist > 65.0:
+                    matched_all = False
+                if dist > 28.0 or tex > 12.0:
+                    exact_synthetic = False
+            is_synthetic_palette = exact_synthetic or (
+                border_std < 28.0 and matched_all
+            )
+
+        # 2. Semantic Gemini Vision pass for real-world uploads, webcam & video frames
+        resolved_key = settings.get_gemini_api_key(gemini_api_key) if use_ai else ""
+        if use_ai and not is_synthetic_palette and resolved_key:
+            gemini_result = detect_waste_with_gemini(
+                image=rgb_img,
+                api_key=resolved_key,
+                primary_model=settings.gemini_primary_model,
+                fallback_model=settings.gemini_fallback_model,
+                timeout_seconds=settings.gemini_timeout_seconds,
+                allow_large_foreground=(source == "webcam" or center_crop),
+            )
+            if gemini_result is not None:
+                ai_detections, engine_label = gemini_result
+                for det in ai_detections:
+                    det["disposal_guidance"] = DISPOSAL_GUIDANCE.get(
+                        det["material"], "Manual Inspection Required"
+                    )
+                annotated = self._render_inspection_annotations(rgb_img, ai_detections)
+                return annotated, ai_detections, "gemini_vision", engine_label
+
+        # 3. Hardened PIL + NumPy fallback path
+        if not is_synthetic_palette and (border_std > 40.0 or has_mega_blob):
             dense_regions = self._segment_dense_scene(arr)
             if dense_regions:
                 raw_regions = dense_regions
+            elif has_mega_blob:
+                # Reject full-frame sky/wall merge if dense pass found no valid chromatic waste objects
+                raw_regions = []
 
         # Keep top 8 largest foreground regions, sorted top-to-bottom
         raw_regions.sort(key=lambda item: item[0], reverse=True)
         selected = raw_regions[:8]
         selected.sort(key=lambda item: (item[2], item[1]))
 
-        scale_x = w / float(analysis_w)
-        scale_y = h / float(analysis_h)
-        full_arr = np.asarray(rgb_img, dtype=np.float32)
-
         detections: List[Dict] = []
-        annotated = rgb_img.copy()
-        draw = ImageDraw.Draw(annotated)
-
-        for idx, (_, sx1, sy1, sx2, sy2) in enumerate(selected, start=1):
-            x1 = max(0, min(w - 1, int(round(sx1 * scale_x))))
-            y1 = max(0, min(h - 1, int(round(sy1 * scale_y))))
-            x2 = max(x1 + 1, min(w, int(round(sx2 * scale_x))))
-            y2 = max(y1 + 1, min(h, int(round(sy2 * scale_y))))
-
-            patch = full_arr[y1:y2, x1:x2]
-            if patch.size == 0:
+        for _, sx1, sy1, sx2, sy2 in selected:
+            stats = _extract_region_stats(sx1, sy1, sx2, sy2)
+            if stats is None:
                 continue
-
-            # Sample inner core (avoid border shadow bias)
-            ph, pw = patch.shape[:2]
-            iy1, iy2 = int(ph * 0.15), max(int(ph * 0.15) + 1, int(ph * 0.85))
-            ix1, ix2 = int(pw * 0.15), max(int(pw * 0.15) + 1, int(pw * 0.85))
-            core = patch[iy1:iy2, ix1:ix2]
-
-            mean_rgb = tuple(float(v) for v in np.mean(core, axis=(0, 1)))
-            std_rgb = tuple(float(v) for v in np.std(core, axis=(0, 1)))
+            x1, y1, x2, y2, mean_rgb, std_rgb = stats
             material, confidence = self._classify_region(mean_rgb, std_rgb)
+
+            # Skip unclassifiable background clutter on natural dense images
+            if not is_synthetic_palette and material == MaterialCategory.UNKNOWN:
+                continue
 
             detections.append(
                 {
-                    "item_index": idx,
+                    "item_index": len(detections) + 1,
                     "bbox": [float(x1), float(y1), float(x2), float(y2)],
                     "material": material,
+                    "item_label": "",
                     "confidence": confidence,
                     "is_hazardous": material == MaterialCategory.E_WASTE,
                     "disposal_guidance": DISPOSAL_GUIDANCE.get(
@@ -556,17 +668,26 @@ class WasteDetector:
                 }
             )
 
-            color = MATERIAL_PALETTE.get(material, (200, 200, 200))
-            draw.rectangle([x1, y1, x2, y2], outline=color, width=3)
-            badge = f"#{idx} {material.value.upper()} ({int(confidence * 100)}%)"
-            if material == MaterialCategory.E_WASTE:
-                badge += " [HAZARD]"
-            badge_h = 18
-            badge_w = min(w - x1, max(90, int(len(badge) * 6.8) + 8))
-            top_y = max(0, y1 - badge_h)
-            draw.rectangle([x1, top_y, x1 + badge_w, top_y + badge_h], fill=color)
-            draw.text((x1 + 4, top_y + 3), badge, fill=(10, 10, 10))
+        annotated = self._render_inspection_annotations(rgb_img, detections)
+        mode = "synthetic_conveyor" if is_synthetic_palette else "heuristic_fallback"
+        label = (
+            "Deterministic Palette CV"
+            if is_synthetic_palette
+            else "Offline Zero-GPU Heuristic"
+        )
+        return annotated, detections, mode, label
 
+    def inspect_image(
+        self, image: Image.Image, center_crop: bool = False
+    ) -> Tuple[Image.Image, List[Dict]]:
+        """
+        Backward-compatible synchronous deterministic CV inspection entrypoint for unit tests.
+        """
+        annotated, detections, _, _ = self.inspect_image_with_meta(
+            image=image,
+            center_crop=center_crop,
+            use_ai=False,
+        )
         return annotated, detections
 
     @staticmethod
