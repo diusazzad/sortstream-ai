@@ -21,6 +21,7 @@ export default function VideoFeed({
       ? controlledPlaying
       : uncontrolledPlaying;
   const [streamKey, setStreamKey] = useState(Date.now());
+  const [streamLoaded, setStreamLoaded] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
 
   const handleTogglePlay = () => {
@@ -31,6 +32,7 @@ export default function VideoFeed({
       setUncontrolledPlaying(nextState);
     }
     if (nextState) {
+      setStreamLoaded(false);
       setStreamKey(Date.now());
     }
   };
@@ -51,6 +53,7 @@ export default function VideoFeed({
       )
     ) {
       setIsResetting(true);
+      setStreamLoaded(false);
       await onReset();
       setStreamKey(Date.now());
       setIsResetting(false);
@@ -141,18 +144,33 @@ export default function VideoFeed({
         className="relative aspect-[4/3] w-full bg-zinc-950 flex items-center justify-center overflow-hidden group"
       >
         {isPlaying ? (
-          <img
-            key={streamKey}
-            src={`/api/stream/feed?t=${streamKey}`}
-            alt="SortStream AI Conveyor Stream with live ByteTrack object detection and tripwire crossing counters"
-            width="640"
-            height="480"
-            className="w-full h-full object-contain select-none"
-            onError={() => {
-              // Retry on connection transient
-              setTimeout(() => setStreamKey(Date.now()), 2000);
-            }}
-          />
+          <>
+            {!streamLoaded && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950/95 text-center p-6 z-10">
+                <div className="w-8 h-8 rounded-full border-2 border-emerald-400/30 border-t-emerald-400 animate-spin mb-3" />
+                <p className="text-sm font-medium text-zinc-200">
+                  Connecting 15 FPS Conveyor Stream...
+                </p>
+                <p className="text-xs text-zinc-400 mt-1 max-w-xs">
+                  On Render Free Tier cold start, initial container spin-up takes ~30–45s.
+                </p>
+              </div>
+            )}
+            <img
+              key={streamKey}
+              src={`/api/stream/feed?t=${streamKey}`}
+              alt="SortStream AI Conveyor Stream with live ByteTrack object detection and tripwire crossing counters"
+              width="640"
+              height="480"
+              className="w-full h-full object-contain select-none"
+              onLoad={() => setStreamLoaded(true)}
+              onError={() => {
+                setStreamLoaded(false);
+                // Retry on connection transient
+                setTimeout(() => setStreamKey(Date.now()), 2000);
+              }}
+            />
+          </>
         ) : (
           <div className="text-center p-8 text-zinc-400">
             <Pause className="w-12 h-12 mx-auto mb-3 text-zinc-500" />

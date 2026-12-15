@@ -29,6 +29,30 @@ const LABEL_MAP = {
   unknown: "Unclassified",
 };
 
+const DEMO_SAMPLE_PRESETS = [
+  {
+    id: "mrf",
+    label: "Test Real MRF Belt",
+    url: "/samples/real_mrf_line.jpg",
+    filename: "real_mrf_line.jpg",
+    badge: "Gemini AI",
+  },
+  {
+    id: "dump",
+    label: "Test Polythene Dump",
+    url: "/samples/landfill_audit_sample.jpg",
+    filename: "landfill_audit_sample.jpg",
+    badge: "Gemini AI",
+  },
+  {
+    id: "palette",
+    label: "Test Conveyor Palette",
+    url: "/samples/conveyor_palette.jpg",
+    filename: "conveyor_palette.jpg",
+    badge: "Zero-Key CV",
+  },
+];
+
 function computeBoxIoU(boxA, boxB) {
   const xA = Math.max(boxA[0], boxB[0]);
   const yA = Math.max(boxA[1], boxB[1]);
@@ -207,8 +231,17 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
   useEffect(() => {
     if (!isOpen) {
       stopWebcam();
+      return undefined;
     }
-  }, [isOpen, stopWebcam]);
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        stopWebcam();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, stopWebcam, onClose]);
 
   useEffect(() => {
     return () => {
@@ -367,6 +400,24 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
     }
   };
 
+  const runSamplePreset = async (preset) => {
+    if (loading || inFlightRef.current) return;
+    setError(null);
+    try {
+      const resp = await fetch(preset.url);
+      if (!resp.ok) {
+        throw new Error(`Could not load sample image (${resp.status}).`);
+      }
+      const blob = await resp.blob();
+      const file = new File([blob], preset.filename, {
+        type: blob.type || "image/jpeg",
+      });
+      await runInspection({ file, source: "upload", roiMode: "full" });
+    } catch (err) {
+      setError(err.message || "Failed to load built-in demo sample.");
+    }
+  };
+
   const handleVideoFileSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -499,51 +550,76 @@ export default function FrameInspectorModal({ isOpen, onClose }) {
         <div className="p-6 overflow-y-auto space-y-5 flex-1">
           {/* TAB 1: Photo / Belt Snapshot */}
           {activeTab === "photo" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className="cursor-pointer rounded-xl border border-dashed border-zinc-700 hover:border-sky-400/70 bg-zinc-900/50 hover:bg-zinc-900 p-4 flex items-center gap-3 transition-colors"
-              >
-                <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-sky-400">
-                  <Upload className="w-5 h-5" />
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="cursor-pointer rounded-xl border border-dashed border-zinc-700 hover:border-sky-400/70 bg-zinc-900/50 hover:bg-zinc-900 p-4 flex items-center gap-3 transition-colors"
+                >
+                  <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-sky-400">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-100">
+                      Upload Waste Image
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Click or drop PNG, JPEG, or WebP (max 10 MB)
+                    </p>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
                 </div>
-                <div>
-                  <p className="text-sm font-semibold text-zinc-100">
-                    Upload Waste Image
-                  </p>
-                  <p className="text-xs text-zinc-400">
-                    Click or drop PNG, JPEG, or WebP (max 10 MB)
-                  </p>
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
+
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => runInspection({ source: "live_snapshot" })}
+                  className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 p-4 flex items-center gap-3 text-left transition-colors"
+                >
+                  <div className="p-2.5 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      Inspect Live Conveyor Frame
+                    </p>
+                    <p className="text-xs text-emerald-300/90">
+                      Capture active Conveyor 01 belt snapshot &amp; classify objects
+                    </p>
+                  </div>
+                </button>
               </div>
 
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => runInspection({ source: "live_snapshot" })}
-                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 p-4 flex items-center gap-3 text-left transition-colors"
-              >
-                <div className="p-2.5 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-300">
-                  <Camera className="w-5 h-5" />
+              {/* 1-Click Built-In Judge Samples */}
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-mono-code text-zinc-300">
+                  Quick Judge Samples (1-click, no upload needed):
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {DEMO_SAMPLE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => runSamplePreset(preset)}
+                      className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-700 text-[11px] font-medium text-zinc-100 flex items-center gap-1.5 transition-colors"
+                    >
+                      <span>{preset.label}</span>
+                      <span className="text-[9px] font-mono-code px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">
+                        {preset.badge}
+                      </span>
+                    </button>
+                  ))}
                 </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">
-                    Inspect Live Conveyor Frame
-                  </p>
-                  <p className="text-xs text-emerald-300/90">
-                    Capture active Conveyor 01 belt snapshot &amp; classify objects
-                  </p>
-                </div>
-              </button>
+              </div>
             </div>
           )}
 
