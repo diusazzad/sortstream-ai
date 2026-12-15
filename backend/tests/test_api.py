@@ -26,6 +26,10 @@ def test_get_warm_factors():
     assert (
         factors[MaterialCategory.ALUMINUM_CAN.value]["net_avoided_co2e_per_kg"] == 9.15
     )
+    assert (
+        factors[MaterialCategory.HDPE_PLASTIC.value]["net_avoided_co2e_per_kg"] == 0.96
+    )
+    assert factors[MaterialCategory.E_WASTE.value]["net_avoided_co2e_per_kg"] == 1.9
 
 
 def test_calculate_item_endpoint():

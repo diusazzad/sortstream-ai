@@ -31,7 +31,7 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const calculate = async () => {
+  const calculate = async (signal) => {
     setLoading(true);
     setError(null);
     try {
@@ -46,6 +46,7 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal,
       });
 
       if (res.ok) {
@@ -56,17 +57,34 @@ export default function WarmCalculatorModal({ isOpen, onClose }) {
         setError(errData.detail || `Request failed (${res.status})`);
       }
     } catch (err) {
-      setError("Network error while querying EPA WARM engine.");
+      if (err?.name !== "AbortError") {
+        setError("Network error while querying EPA WARM engine.");
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (isOpen) {
-      calculate();
-    }
+    if (!isOpen) return undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      calculate(controller.signal);
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [category, count, customMass, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 

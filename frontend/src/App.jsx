@@ -8,7 +8,7 @@ import WarmCalculatorModal from "./components/WarmCalculatorModal";
 import FrameInspectorModal from "./components/FrameInspectorModal";
 import WelcomeGuideModal from "./components/WelcomeGuideModal";
 import FeatureTourOverlay from "./components/FeatureTourOverlay";
-import { Shield, Sparkles, ExternalLink, ScanSearch } from "lucide-react";
+import { Shield, Sparkles, ExternalLink, ScanSearch, Play } from "lucide-react";
 
 const WELCOME_STORAGE_KEY = "sortstream_welcome_seen_v1";
 
@@ -135,6 +135,16 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
+            <a
+              href="https://youtu.be/yAsrZc-iJMo"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-xs font-semibold text-rose-200 border border-rose-500/35 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 text-rose-400" />
+              <span>Watch 82s Demo</span>
+            </a>
+
             <a
               href="https://github.com/diusazzad/sortstream-ai"
               target="_blank"

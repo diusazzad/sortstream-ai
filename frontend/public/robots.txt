@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://sortstream-ai.vercel.app/sitemap.xml
+Sitemap: https://sortstream-ai.onrender.com/sitemap.xml

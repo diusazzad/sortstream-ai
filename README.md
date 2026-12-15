@@ -6,7 +6,9 @@
 
 **Arbiter Hacks V1 — Devpost Hackathon Project**  
 _Track: Theme Track — "Rethinking Waste"_  
-**Live Demo:** [https://sortstream-ai.onrender.com/](https://sortstream-ai.onrender.com/)
+**Live Demo:** [https://sortstream-ai.onrender.com/](https://sortstream-ai.onrender.com/) &nbsp;|&nbsp; **Video Demo (82s):** [https://youtu.be/yAsrZc-iJMo](https://youtu.be/yAsrZc-iJMo)
+
+[![Watch SortStream AI Demo](frontend/public/og-card.jpg)](https://youtu.be/yAsrZc-iJMo)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -121,6 +123,7 @@ sortstream-ai/
 │   │   ├── config.py                     # App settings
 │   │   ├── core/
 │   │   │   ├── detector.py               # Conveyor generator, HUD & frame inspector
+│   │   │   ├── gemini_vision.py          # Google Gemini Interactions vision adapter
 │   │   │   └── tracker.py                # IoU + Centroid tripwire tracker
 │   │   ├── schemas/
 │   │   │   ├── metrics.py                # Telemetry & frame inspection schemas
@@ -132,18 +135,27 @@ sortstream-ai/
 │   │   ├── test_api.py                   # Endpoint, export & inspector tests
 │   │   ├── test_cv_pipeline.py           # Tracker, pacing & segmentation tests
 │   │   └── test_warm_engine.py           # EPA WARM formula unit tests
+│   ├── .env.example
 │   ├── requirements.txt
 │   └── run_server.py
 └── frontend/
+    ├── public/
+    │   ├── samples/                      # 1-click judge demo test photos
+    │   ├── favicon.ico
+    │   ├── og-card.jpg                   # 1200x630 OpenGraph social preview
+    │   ├── robots.txt
+    │   └── sitemap.xml
     ├── src/
     │   ├── components/
     │   │   ├── ContaminationAlertBanner.jsx
+    │   │   ├── FeatureTourOverlay.jsx
     │   │   ├── FrameInspectorModal.jsx
     │   │   ├── MaterialBreakdown.jsx
     │   │   ├── Navbar.jsx
     │   │   ├── TelemetryCards.jsx
     │   │   ├── VideoFeed.jsx
-    │   │   └── WarmCalculatorModal.jsx
+    │   │   ├── WarmCalculatorModal.jsx
+    │   │   └── WelcomeGuideModal.jsx
     │   ├── App.jsx
     │   └── main.jsx
     ├── package.json
@@ -185,4 +197,5 @@ pytest -v tests/
 
 - **Google Gemini API (`google-genai`):** Optional third-party semantic object-detection backend for real-world photo & video inspection (`gemini-3.1-flash-lite` / `gemini-3.5-flash-lite`), paired with SortStream's custom EPA WARM engine and IoU tripwire tracker.
 - **U.S. EPA WARM v16:** Official lifecycle GHG and energy savings methodology.
+- **Sample Media:** MRF facility sample photo (`frontend/public/samples/real_mrf_line.jpg`) via [Michael Barera](https://commons.wikimedia.org/wiki/File:Materials_Recovery_Facility_April_2015_11.jpg) (CC BY-SA 4.0).
 - Open-source under the [MIT License](LICENSE).

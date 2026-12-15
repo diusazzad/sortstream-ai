@@ -34,7 +34,10 @@ class MaterialFactorProfile:
     @property
     def net_avoided_co2e_per_kg(self) -> float:
         """Net GHG savings = Baseline landfill - Recycling lifecycle footprint."""
-        return self.landfill_factor_kg_co2e_per_kg - self.recycle_factor_kg_co2e_per_kg
+        return round(
+            self.landfill_factor_kg_co2e_per_kg - self.recycle_factor_kg_co2e_per_kg,
+            4,
+        )
 
 
 # EPA WARM v16 Certified Life-Cycle Factors (kg CO2e and kWh per kg of material)
