@@ -33,6 +33,7 @@ class ConveyorTelemetry(BaseModel):
 class InspectedItemDetail(BaseModel):
     item_index: int
     material: MaterialCategory
+    item_label: str = ""
     confidence: float = Field(ge=0.0, le=1.0)
     bounding_box: List[float] = Field(min_length=4, max_length=4)
     mass_grams: float
@@ -52,5 +53,7 @@ class FrameInspectionResponse(BaseModel):
     total_mass_kg: float
     total_avoided_co2e_kg: float
     total_energy_saved_kwh: float
+    engine_mode: str = "heuristic_fallback"
+    engine_label: str = "Offline Zero-GPU Heuristic"
     annotated_image_data_url: str
     detections: List[InspectedItemDetail] = Field(default_factory=list)

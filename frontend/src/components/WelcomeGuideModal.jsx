@@ -196,9 +196,10 @@ export default function WelcomeGuideModal({
               Prototype & Privacy Disclaimer
             </p>
             <p className="text-zinc-300">
-              Live feed runs a zero-GPU PIL + NumPy conveyor simulation &amp;
-              color/edge heuristic inspector (drop-in ready for ONNX/YOLOv8 RTSP
-              streams). Uploaded images process in volatile RAM only—nothing is saved.
+              Live feed runs a zero-GPU PIL + NumPy conveyor simulation, while
+              the Multi-Modal Inspector supports Semantic AI Vision (Google Gemini
+              when configured) with deterministic offline heuristic fallback. Images
+              process in volatile RAM only—nothing is stored.
             </p>
           </div>
         </div>
